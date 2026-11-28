@@ -1562,27 +1562,80 @@ describe('その版に置けないものは、組み立てずに input-error を
     expect(rows.filter((d) => d.xml).length).toBeGreaterThan(0);
   });
 
-  it('create_comment: Issue 4.0 では input-error（/options/issue）', async () => {
+  const commentArgs = (over: Record<string, unknown> = {}) => ({
+    refs: [{ kind: 'dmRef', code: 'KENBAIKI-A-10-20-00-00A-040A-D' }],
+    commentType: 'q',
+    commentPriorityCode: 'cp01',
+    title: '用語の確認',
+    paragraphs: ['「予約」の定義を確認してほしい。'],
+    originator: {
+      enterpriseName: 'Kenbaiki Works',
+      address: { city: 'Tokyo', country: 'Japan' },
+    },
+    senderIdent: 'K0001',
+    modelIdentCode: 'KENBAIKI',
+    securityClassification: '01',
+    language: { languageIsoCode: 'ja', countryIsoCode: 'JP' },
+    issueDate: '2026-10-28',
+    yearOfDataIssue: 2026,
+    ...over,
+  });
+
+  it('create_comment: Issue 4.0 では brexDmRef を書かずに組み立て、_notes で知らせる', async () => {
     useSpec(undefined);
-    const r = await call('create_comment', {
-      refs: [{ kind: 'dmRef', code: 'KENBAIKI-A-10-20-00-00A-040A-D' }],
-      commentType: 'q',
-      commentPriorityCode: 'cp01',
-      title: '用語の確認',
-      paragraphs: ['「予約」の定義を確認してほしい。'],
-      originator: {
-        enterpriseName: 'Kenbaiki Works',
-        address: { city: 'Tokyo', country: 'Japan' },
-      },
-      senderIdent: 'K0001',
-      modelIdentCode: 'KENBAIKI',
+    const r = await call('create_comment', commentArgs({ issue: '4.0' }));
+    expect(r.data.error).toBeUndefined();
+    expect(r.data.xml).toContain('S1000D_4-0/xml_schema_flat/comment.xsd');
+    expect(r.data.xml).not.toContain('<brexDmRef>');
+    expect(r.data._notes.some((n: string) => n.startsWith('brexDmRef: not written'))).toBe(true);
+  });
+
+  it('create_comment: Issue 4.0 で brexDmRef を明示すると input-error（/brexDmRef）', async () => {
+    useSpec(undefined);
+    const r = await call('create_comment', commentArgs({ issue: '4.0', brexDmRef: BREX_CODE }));
+    expect(r.data.error).toMatchObject({ code: 'input-error', path: '/brexDmRef' });
+  });
+
+  it('convert_manual: Issue 4.0 でも、パブリケーションモジュールを brexDmRef 無しで組み立てる', async () => {
+    useSpec(undefined);
+    const r = await call('convert_manual', {
+      manualPath: MANUAL,
+      allocation: allocation(),
       securityClassification: '01',
-      language: { languageIsoCode: 'ja', countryIsoCode: 'JP' },
-      brexDmRef: BREX_CODE,
-      issueDate: '2026-10-28',
-      yearOfDataIssue: 2026,
       issue: '4.0',
     });
-    expect(r.data.error).toMatchObject({ code: 'input-error', path: '/options/issue' });
+    expect(r.isError).toBe(false);
+    const pm = r.data.publicationModule;
+    expect(pm.error).toBeUndefined();
+    expect(pm.xml).toContain('S1000D_4-0/xml_schema_flat/pm.xsd');
+    expect(pm.xml).not.toContain('<brexDmRef>');
+  });
+
+  it('build_data_module: authority は Issue 4.2 では authorityName になり、既定の Issue 7 では input-error', async () => {
+    useSpec(undefined);
+    const withAuthority = draft({
+      kind: 'proced',
+      body: [
+        {
+          kind: 'step',
+          text: '受け取った側が足した手順。',
+          authority: { name: 'xyz', document: 'xyz-prod-1' },
+        },
+      ],
+    });
+    const ok = await call('build_data_module', {
+      draft: withAuthority,
+      allocation: allocation(),
+      issue: '4.2',
+    });
+    expect(ok.data.error).toBeUndefined();
+    expect(ok.data.xml).toContain(
+      '<proceduralStep authorityName="xyz" authorityDocument="xyz-prod-1">',
+    );
+    const refused = await call('build_data_module', {
+      draft: withAuthority,
+      allocation: allocation(),
+    });
+    expect(refused.data.error).toMatchObject({ code: 'input-error', path: '/body[1]/authority' });
   });
 });

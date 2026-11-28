@@ -4,12 +4,14 @@
 
 S1000D Issue 4.2 向けのデータモジュールを作れるようにする、最低限の変更です（hub の `docs/notes/issue-4.2-survey.md`、Issue [shuji-bonji/s1000d-stack#14](https://github.com/shuji-bonji/s1000d-stack/issues/14)）。
 
-依存の `@shuji-bonji/s1000d-core` を `^0.19.0` に上げました。
+依存の `@shuji-bonji/s1000d-core` を `^0.20.0` に上げました。
 
 ### 追加
 
 - **`build_data_module`・`convert_manual`・`create_comment` に、対象とする S1000D の版（`issue`）を足しました。** `"4.2"` を渡すと、`xsi:noNamespaceSchemaLocation` が `http://www.s1000d.org/S1000D_4-2/xml_schema_flat/<種類>.xsd` になります。省くと、これまでと同じ Issue 7 です。変わるのは URL だけで、書く要素と属性は Issue 7 のものと同じです。その版に無い要素が入っていれば、その版の XSD の検証で `invalid` になります。XSD と既定 BREX は `S1000D_SPEC_DIR` から探すので、同じ版の配布物を指しておきます。
-- **その版に置けないと分かっているものは、組み立てずに `input-error` と位置を返します**（hub の DECISIONS の D-43。その要素を出さずに組み立てることはしません）。Issue 4.2 より前の版では、プロセス DM の節の題名（位置は `…/title`）。Issue 4.1 より前の版では、パブリケーションモジュール（`/kind`）とコメント（`/options/issue`）。`convert_manual` では、該当する DM の行に `error` が付き、ほかの DM は組み立てます。
+- **その版に置けないと分かっているものは、組み立てずに `input-error` と位置を返します**（hub の DECISIONS の D-43。その要素を出さずに組み立てることはしません）。Issue 4.2 より前の版では、プロセス DM の節の題名（位置は `…/title`）。`convert_manual` では、該当する DM の行に `error` が付き、ほかの DM は組み立てます。
+- **Issue 4.1 より前の版（4.0 系）では、パブリケーションモジュールとコメントを `brexDmRef` 無しで組み立てます。** これらの版の `pmStatus`・`commentStatus` には `brexDmRef` がありません。書かなかったことは `_notes` に `brexDmRef: not written …` と書きます。`create_comment` の `brexDmRef` を明示したときは、`input-error`（`/brexDmRef`）を返します。
+- **下書きの節点に、管理された内容の印（`authority: { name, document? }`）を書けます**（[shuji-bonji/s1000d-stack#26](https://github.com/shuji-bonji/s1000d-stack/issues/26)）。Issue 4.0〜4.2 の `authorityName`・`authorityDocument` になります。対象の版が Issue 4.2 より後のとき（`issue` を省いたときの Issue 7 を含む）と、その版でこの属性を持てない要素になる節点（`para` など）では、`input-error`（`…/authority`）を返します。`edit_data_module` の insert の節点でも書けます（版は、編集する文書から読みます）。Issue 7 の `controlAuthority` は書きません。
 - `"7"` 以外の版で作ったときは、`_notes` に `issue: built for S1000D Issue …` と書きます。
 - **指定した版と違う版の XSD で検証されたときは、`_notes` でそう知らせます。** `S1000D_SPEC_DIR` の下に `xml_schema_flat/` が 1 つしか無いと、文書の版と違っていてもその XSD が使われます。そのまま `valid` と読むと、指定した版の XSD に通ったと誤解するためです。
 - 版の書き方として読めない値（`"4-2"` など）は、入力の誤りとして返します。
