@@ -101,12 +101,15 @@ const schemaDirCache = new Map<string, SchemaDir[]>();
 export function schemaDirs(): SchemaDir[] {
   const spec = specDir();
   if (!spec || !existsSync(spec)) return [];
-  let dirs = schemaDirCache.get(spec);
+  // 利用者が優先すると選んだ XSD のフォルダー（S1000D_SCHEMA_DIR か、設定ファイルの schemaDirs）
+  const preferred = stackConfig().schemaDirs ?? [];
+  const key = [spec, ...preferred].join('\0');
+  let dirs = schemaDirCache.get(key);
   if (!dirs) {
-    dirs = findSchemaDirs([spec]).filter(
+    dirs = findSchemaDirs([spec], { preferred }).filter(
       (d) => !/(^|[\\/])data_dictionary[^\\/]*[\\/]/i.test(d.dir),
     );
-    schemaDirCache.set(spec, dirs);
+    schemaDirCache.set(key, dirs);
   }
   return dirs;
 }

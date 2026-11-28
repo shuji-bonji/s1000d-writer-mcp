@@ -14,6 +14,8 @@ S1000D Issue 4.2 向けのデータモジュールを作れるようにする、
 - **指定した版と違う版の XSD で検証されたときは、`_notes` でそう知らせます。** `S1000D_SPEC_DIR` の下に `xml_schema_flat/` が 1 つしか無いと、文書の版と違っていてもその XSD が使われます。そのまま `valid` と読むと、指定した版の XSD に通ったと誤解するためです。
 - 版の書き方として読めない値（`"4-2"` など）は、入力の誤りとして返します。
 
+- **優先して使う XSD のフォルダーを、利用者が選べます**（[shuji-bonji/s1000d-stack#25](https://github.com/shuji-bonji/s1000d-stack/issues/25)）。環境変数 `S1000D_SCHEMA_DIR` か、設定ファイルの `"schemaDirs"` に書いたフォルダーの XSD を、同じ版のほかの XSD より先に使います。s1000d-verify-mcp 0.12.0 と同じ設定です。
+
 ### 変わらないこと
 
 - `edit_data_module`・`start_revision`・`add_reason_for_update`・`apply_fixes`・`apply_segments` は、元の XML の `xsi:noNamespaceSchemaLocation` をそのまま残します。Issue 4.2 の DM に使ったときの動きは、まだ確かめていません。
