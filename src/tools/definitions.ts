@@ -119,6 +119,13 @@ const issuePolicyParam = {
     'When the CSDB already has the same data module and the draft gives no issueInfo: raise issueNumber (default), raise inWork, or keep the issue.',
   default: 'increment-issue',
 } as const;
+const issueParam = {
+  type: 'string',
+  pattern: '^[0-9]+(\\.[0-9]+)*$',
+  description:
+    'S1000D issue to build for, e.g. "7" or "4.2" (default "7"). It only changes the issue in xsi:noNamespaceSchemaLocation (S1000D_4-2 for "4.2"); the elements and attributes written are the same as for Issue 7. Whether they all exist in that issue is found by XSD validation, so S1000D_SPEC_DIR must hold the distribution of the same issue (its XSDs and default BREX). Ask the user which issue the project uses; do not choose it yourself.',
+  default: '7',
+} as const;
 const assetFormatsParam = {
   type: 'object',
   description:
@@ -198,6 +205,7 @@ export const tools: ToolDefinition[] = [
         maxFixes: maxFixesParam,
         product: productParam,
         issuePolicy: issuePolicyParam,
+        issue: issueParam,
         assetFormats: assetFormatsParam,
       },
       required: ['draft', 'allocation'],
@@ -272,6 +280,7 @@ export const tools: ToolDefinition[] = [
         maxFixes: maxFixesParam,
         product: productParam,
         issuePolicy: issuePolicyParam,
+        issue: issueParam,
       },
       required: ['allocation', 'securityClassification'],
       additionalProperties: false,
@@ -535,6 +544,7 @@ export const tools: ToolDefinition[] = [
         },
         responseType: { type: 'string', description: 'rt01–rt99. Omit for no commentResponse.' },
         issueDate: { type: 'string', description: 'YYYY-MM-DD (default today).' },
+        issue: issueParam,
         brexDmRef: ref(
           'DmCode',
           'BREX the comment follows (default: the default BREX in S1000D_SPEC_DIR).',

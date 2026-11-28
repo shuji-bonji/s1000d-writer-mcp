@@ -1433,3 +1433,110 @@ describe('write は何も書かない既定', () => {
     expect(readdirSync(STRICT)).toHaveLength(4);
   });
 });
+
+describe('対象とする S1000D の版（issue）', () => {
+  it('build_data_module: 省くと Issue 7、"4.2" を渡すと xsi:noNamespaceSchemaLocation の版だけが変わる', async () => {
+    useSpec(undefined);
+    const base = await call('build_data_module', { draft: draft(), allocation: allocation() });
+    const r = await call('build_data_module', {
+      draft: draft(),
+      allocation: allocation(),
+      issue: '4.2',
+    });
+    expect(r.isError).toBe(false);
+    expect(base.data.xml).toContain('http://www.s1000d.org/S1000D_7/xml_schema_flat/');
+    expect(r.data.xml).toContain('http://www.s1000d.org/S1000D_4-2/xml_schema_flat/');
+    expect(r.data.xml.replace('S1000D_4-2/', 'S1000D_7/')).toBe(base.data.xml);
+    expect(r.data.verification.target.issue).toBe('4.2');
+    expect(base.data._notes.some((n: string) => n.startsWith('issue:'))).toBe(false);
+    expect(
+      r.data._notes.some((n: string) => n.startsWith('issue: built for S1000D Issue 4.2')),
+    ).toBe(true);
+  });
+
+  it('build_data_module: 別の版の XSD で検証されたときは、_notes でそう知らせる', async () => {
+    useSpec(SPEC);
+    const r = await call('build_data_module', {
+      draft: draft(),
+      allocation: allocation(),
+      csdbDirs: [LAX],
+      issue: '4.2',
+    });
+    expect(r.isError).toBe(false);
+    expect(r.data.verification.schema.issue).toBe('7');
+    expect(
+      r.data._notes.some((n: string) =>
+        n.startsWith(
+          'issue: the XML was built for S1000D Issue 4.2, but XSD validation used the Issue 7 schemas',
+        ),
+      ),
+    ).toBe(true);
+    // 版を指定しなければ、この注記は付かない
+    const plain = await call('build_data_module', {
+      draft: draft(),
+      allocation: allocation(),
+      csdbDirs: [LAX],
+    });
+    expect(plain.data._notes.some((n: string) => n.startsWith('issue:'))).toBe(false);
+  });
+
+  it('版の書き方として読めない値は、path が /issue の input-error', async () => {
+    useSpec(undefined);
+    // スキーマの pattern に合わない値は、ツールの入力の検査で断られる
+    const bad = await call('build_data_module', {
+      draft: draft(),
+      allocation: allocation(),
+      issue: '4-2',
+    });
+    expect(bad.isError || bad.data?.error?.code === 'input-error').toBe(true);
+  });
+
+  it('create_comment: "4.2" を渡すと comment.xsd の URL の版が変わる', async () => {
+    useSpec(undefined);
+    const r = await call('create_comment', {
+      refs: [{ kind: 'dmRef', code: 'KENBAIKI-A-10-20-00-00A-040A-D' }],
+      commentType: 'q',
+      commentPriorityCode: 'cp01',
+      title: '用語の確認',
+      paragraphs: ['「予約」の定義を確認してほしい。'],
+      originator: {
+        enterpriseName: 'Kenbaiki Works',
+        address: { city: 'Tokyo', country: 'Japan' },
+      },
+      senderIdent: 'K0001',
+      modelIdentCode: 'KENBAIKI',
+      securityClassification: '01',
+      language: { languageIsoCode: 'ja', countryIsoCode: 'JP' },
+      brexDmRef: BREX_CODE,
+      issueDate: '2026-10-28',
+      yearOfDataIssue: 2026,
+      issue: '4.2',
+    });
+    expect(r.isError).toBe(false);
+    expect(r.data.xml).toContain('http://www.s1000d.org/S1000D_4-2/xml_schema_flat/comment.xsd');
+  });
+
+  it('convert_manual: "4.2" を渡すと、作ったすべての DM・PM の URL の版が変わる', async () => {
+    useSpec(undefined);
+    const r = await call('convert_manual', {
+      manualPath: MANUAL,
+      allocation: allocation(),
+      securityClassification: '01',
+      issue: '4.2',
+    });
+    expect(r.isError).toBe(false);
+    const xmls: string[] = [
+      ...r.data.dataModules
+        .filter((d: { xml?: string }) => d.xml)
+        .map((d: { xml: string }) => d.xml),
+      ...(r.data.publicationModule?.xml ? [r.data.publicationModule.xml] : []),
+    ];
+    expect(xmls.length).toBeGreaterThan(1);
+    for (const x of xmls) expect(x).toContain('http://www.s1000d.org/S1000D_4-2/xml_schema_flat/');
+    expect(
+      r.data._notes.some((n: string) =>
+        n.startsWith('issue: every data module was built for S1000D Issue 4.2'),
+      ),
+    ).toBe(true);
+  });
+});

@@ -18,6 +18,7 @@ import {
   editContent,
   extractSegments,
   formatCommentCode,
+  isIssueString,
   formatDmc,
   formatDmcFileName,
   formatPmc,
@@ -47,7 +48,7 @@ import {
   type VerificationStatus,
 } from '@shuji-bonji/s1000d-core';
 import { validateManual, type Manual } from '@shuji-bonji/experiential-manual-model';
-import { LIMITS } from '../config.js';
+import { ENV, LIMITS } from '../config.js';
 import { manualToDrafts, type ConvertedDraft } from '../convert/index.js';
 import {
   configNotes,
@@ -94,6 +95,28 @@ function productArg(v: unknown): Product | undefined {
 }
 function issuePolicyArg(v: unknown): IssuePolicy | undefined {
   return v === 'increment-issue' || v === 'increment-inwork' || v === 'keep' ? v : undefined;
+}
+/** 対象とする S1000D の版（ツール引数 `issue`）。省いたときは undefined（core の既定は "7"） */
+function issueArg(v: unknown): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (!isIssueString(v))
+    throw new DraftInputError(
+      '/issue',
+      `issue must look like "7" or "4.2" (digits separated by "."), got ${JSON.stringify(v)}`,
+    );
+  return v;
+}
+/**
+ * 版を指定して組み立てた XML が、別の版の XSD で検証されたときの注記。
+ * `S1000D_SPEC_DIR` の下に xml_schema_flat/ が 1 つしか無いと、文書の版と違っていてもその XSD が使われる
+ * （core の `locateXsd`）。そのまま valid と読むと、指定した版の XSD に通ったと誤解される
+ */
+function issueNotes(requested: string | undefined, verification: VerificationStatus): string[] {
+  const used = verification.schema.issue;
+  if (requested === undefined || used === undefined || used === requested) return [];
+  return [
+    `issue: the XML was built for S1000D Issue ${requested}, but XSD validation used the Issue ${used} schemas (the only xml_schema_flat/ found under ${ENV.specDir}). verification.schema does not tell whether the XML is valid for Issue ${requested}; point ${ENV.specDir} at the Issue ${requested} distribution and verify again.`,
+  ];
 }
 function assetFormatsArg(v: unknown): Record<string, GraphicFormat> | undefined {
   return v && typeof v === 'object' ? (v as Record<string, GraphicFormat>) : undefined;
@@ -203,6 +226,7 @@ async function buildDataModuleTool(args: Args) {
     specDirs: specDirs(),
     issuePolicy: issuePolicyArg(args.issuePolicy),
     assetFormats: assetFormatsArg(args.assetFormats),
+    issue: issueArg(args.issue),
   };
   const built = buildDataModule(draft, allocation, options);
 
@@ -258,6 +282,7 @@ async function buildDataModuleTool(args: Args) {
     ...(outcome?.skipped ? { writeSkipped: outcome.skipped } : {}),
     _notes: [
       ...notes,
+      ...issueNotes(options.issue, loop.verification),
       ...brexNotes(loop.verification),
       ...fixNotes(loop.appliedFixes, summary),
       ...writeNotes(write, outcome),
@@ -289,6 +314,7 @@ function loadManual(args: Args): { manual: unknown; baseDir?: string } {
 }
 
 async function convertManualTool(args: Args) {
+  const issue = issueArg(args.issue);
   const { manual: rawManual, baseDir } = loadManual(args);
   const validation = validateManual(rawManual);
   if (!validation.ok) {
@@ -337,6 +363,7 @@ async function convertManualTool(args: Args) {
     specDirs: specDirs(),
     issuePolicy: issuePolicyArg(args.issuePolicy),
     assetFormats: conv.assetFormats,
+    issue,
   };
   const entries: ConvertedEntry[] = [];
   for (const item of conv.drafts) {
@@ -422,6 +449,7 @@ async function convertManualTool(args: Args) {
     notWritten: 0,
   };
   const rows = [];
+  let issueMismatch: string[] = [];
   for (const e of entries) {
     const base = {
       role: e.item.role,
@@ -436,6 +464,7 @@ async function convertManualTool(args: Args) {
     const loop = await verifyAndAutoFix(e.built.xml, pc, { path: e.built.fileName, maxRounds });
     const id = identityOf(loop.xml, e.built);
     const v: VerificationStatus = loop.verification;
+    if (issueMismatch.length === 0) issueMismatch = issueNotes(issue, v);
     totals.schema[v.schema.state] = (totals.schema[v.schema.state] ?? 0) + 1;
     totals.brex[v.brex.state] = (totals.brex[v.brex.state] ?? 0) + 1;
     totals.references[v.references.state] = (totals.references[v.references.state] ?? 0) + 1;
@@ -496,6 +525,12 @@ async function convertManualTool(args: Args) {
   const failed = rows.filter((r) => 'error' in r && r.error).length;
   const notes = [
     ...conv.notes,
+    ...(issue !== undefined && issue !== '7'
+      ? [
+          `issue: every data module was built for S1000D Issue ${issue} (only xsi:noNamespaceSchemaLocation differs from an Issue 7 build).`,
+        ]
+      : []),
+    ...issueMismatch,
     `References are resolved against the CSDB folders plus the ${entries.filter((e) => e.built).length} data module(s) built in this call and the originals that were found on disk${base ? '' : ' (no assetBaseDir / manualPath: relative original paths could not be checked)'}.`,
     ...(assets.filter((a) => !a.sourceExists).length > 0
       ? [
@@ -1236,7 +1271,8 @@ async function createCommentTool(args: Args) {
     issueType: args.issueType,
     remarks: args.remarks,
   };
-  const built = buildComment(input, { index, specDirs: specDirs() });
+  const issue = issueArg(args.issue);
+  const built = buildComment(input, { index, specDirs: specDirs(), issue });
   const pc = makePipelineContext(ctx, { csdb: index });
   const v = await verifyWithFixes(built.xml, pc, built.fileName);
   const summary = summarizeFixes(
@@ -1261,6 +1297,7 @@ async function createCommentTool(args: Args) {
     ...(outcome?.skipped ? { writeSkipped: outcome.skipped } : {}),
     _notes: [
       ...built.notes,
+      ...issueNotes(issue, v.result.status),
       'commentType, commentPriorityCode, responseType and issueType are written as given; their meaning is decided by the project and its BREX, not here.',
       ...fixNotes([], summary),
       ...writeNotes(write, outcome),

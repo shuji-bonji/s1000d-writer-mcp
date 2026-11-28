@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.10.0 (2026-11-28)
+
+S1000D Issue 4.2 向けのデータモジュールを作れるようにする、最低限の変更です（hub の `docs/notes/issue-4.2-survey.md`、Issue [shuji-bonji/s1000d-stack#14](https://github.com/shuji-bonji/s1000d-stack/issues/14)）。
+
+> [!IMPORTANT]
+> s1000d-core 0.19.0 が要ります。core を公開した後に、`package.json` の依存を `^0.19.0` に上げてください。0.18.0 のままでは、`issue` を渡しても Issue 7 の URL のままになります。
+
+### 追加
+
+- **`build_data_module`・`convert_manual`・`create_comment` に、対象とする S1000D の版（`issue`）を足しました。** `"4.2"` を渡すと、`xsi:noNamespaceSchemaLocation` が `http://www.s1000d.org/S1000D_4-2/xml_schema_flat/<種類>.xsd` になります。省くと、これまでと同じ Issue 7 です。変わるのは URL だけで、書く要素と属性は Issue 7 のものと同じです。その版に無い要素が入っていれば、その版の XSD の検証で `invalid` になります。XSD と既定 BREX は `S1000D_SPEC_DIR` から探すので、同じ版の配布物を指しておきます。
+- `"7"` 以外の版で作ったときは、`_notes` に `issue: built for S1000D Issue …` と書きます。
+- **指定した版と違う版の XSD で検証されたときは、`_notes` でそう知らせます。** `S1000D_SPEC_DIR` の下に `xml_schema_flat/` が 1 つしか無いと、文書の版と違っていてもその XSD が使われます。そのまま `valid` と読むと、指定した版の XSD に通ったと誤解するためです。
+- 版の書き方として読めない値（`"4-2"` など）は、入力の誤りとして返します。
+
+### 変わらないこと
+
+- `edit_data_module`・`start_revision`・`add_reason_for_update`・`apply_fixes`・`apply_segments` は、元の XML の `xsi:noNamespaceSchemaLocation` をそのまま残します。Issue 4.2 の DM に使ったときの動きは、まだ確かめていません。
+
+### テスト
+
+- 自作の下書きとマニュアルで、`issue` を渡したときに URL の版だけが変わること、別の版の XSD で検証されたときに注記が付くことを確かめるテストを 5 件足しました。
+- Issue 4.2 の配布物を `S1000D_SPEC_DIR` に指定し、自作のマニュアルを `convert_manual` に `issue: "4.2"` でかけると、作った 10 件（DM 9、PM 1）がすべて Issue 4.2 の XSD で `valid` になり、既定 BREX（`S1000D-F-…`）への照合も通ることを、手元で確かめました（配布物は再配布できないので、テストには入れていません）。
+
 ## 0.9.0 (2026-11-24)
 
 Grok Build の試用（2026-11-05）の所見のうち、未確認だった F-12 を直しました（hub の `eval/hosts/grok-build/reports/2026-11/FINDINGS.md`）。
