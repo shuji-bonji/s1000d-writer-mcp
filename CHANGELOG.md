@@ -4,8 +4,7 @@
 
 S1000D Issue 4.2 向けのデータモジュールを作れるようにする、最低限の変更です（hub の `docs/notes/issue-4.2-survey.md`、Issue [shuji-bonji/s1000d-stack#14](https://github.com/shuji-bonji/s1000d-stack/issues/14)）。
 
-> [!IMPORTANT]
-> s1000d-core 0.19.0 が要ります。core を公開した後に、`package.json` の依存を `^0.19.0` に上げてください。0.18.0 のままでは、`issue` を渡しても Issue 7 の URL のままになります。
+依存の `@shuji-bonji/s1000d-core` を `^0.19.0` に上げました。
 
 ### 追加
 
