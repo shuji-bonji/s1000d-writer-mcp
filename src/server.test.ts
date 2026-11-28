@@ -1611,6 +1611,39 @@ describe('その版に置けないものは、組み立てずに input-error を
     expect(pm.xml).not.toContain('<brexDmRef>');
   });
 
+  it('build_data_module: controlAuthorities と controlAuthorityRefs は Issue 7 で書け、Issue 4.2 では input-error', async () => {
+    useSpec(undefined);
+    const withControl = draft({
+      kind: 'proced',
+      controlAuthorities: [{ id: 'ca-0001', type: 'cat01', source: 'XYZ', value: 'XYZ-2026-01' }],
+      body: [{ kind: 'step', text: '管理された手順。', controlAuthorityRefs: ['ca-0001'] }],
+    });
+    const ok = await call('build_data_module', { draft: withControl, allocation: allocation() });
+    expect(ok.data.error).toBeUndefined();
+    expect(ok.data.xml).toContain(
+      '<controlAuthority id="ca-0001" controlAuthorityType="cat01" controlAuthoritySource="XYZ" controlAuthorityValue="XYZ-2026-01"/>',
+    );
+    expect(ok.data.xml).toContain('<proceduralStep controlAuthorityRefs="ca-0001">');
+    const refused = await call('build_data_module', {
+      draft: withControl,
+      allocation: allocation(),
+      issue: '4.2',
+    });
+    expect(refused.data.error).toMatchObject({ code: 'input-error', path: '/controlAuthorities' });
+    // 一覧に無い id
+    const unknown = await call('build_data_module', {
+      draft: draft({
+        kind: 'proced',
+        body: [{ kind: 'step', text: 'x', controlAuthorityRefs: ['ca-0009'] }],
+      }),
+      allocation: allocation(),
+    });
+    expect(unknown.data.error).toMatchObject({
+      code: 'input-error',
+      path: '/body[1]/controlAuthorityRefs[1]',
+    });
+  });
+
   it('build_data_module: authority は Issue 4.2 では authorityName になり、既定の Issue 7 では input-error', async () => {
     useSpec(undefined);
     const withAuthority = draft({

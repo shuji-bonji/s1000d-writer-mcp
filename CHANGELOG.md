@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.11.0 (2026-11-29)
+
+依存の `@shuji-bonji/s1000d-core` を `^0.21.0` に上げました。
+
+### 追加
+
+- **S1000D Issue 7 の「内容を管理する機関」（`controlAuthority`）を書けます**（[shuji-bonji/s1000d-stack#26](https://github.com/shuji-bonji/s1000d-stack/issues/26)）。0.10.0 で対応した Issue 4.0〜4.2 の `authority`（`authorityName`・`authorityDocument`）に当たる、Issue 7 の仕組みです。
+  - 下書きの `controlAuthorities: [{ id, type, source?, value?, text? }]` が、`dmStatus`（PM は `pmStatus`）の `controlAuthorityGroup` になります。
+  - 節点の `controlAuthorityRefs: ["<id>", …]` が、その節点の要素の属性 `controlAuthorityRefs` になります。
+  - `type`（`controlAuthorityType`。`cat01`〜`cat99`）は必須で、サーバーは選びません。意味はプロジェクトが決めるので、利用者に確かめます。
+  - 対象の版が Issue 4.2 以前のとき、一覧に無い id を指しているとき、この属性を持てない要素になる節点のときは、`input-error` と下書きの中の位置を返します。
+  - `edit_data_module` の insert の節点でも `controlAuthorityRefs` を書けます。指せるのは、編集する文書に既にある `controlAuthority` の id です。
+- Issue 7 向けの下書きで `authority` を使ったときの誤りの文で、`controlAuthorities` と `controlAuthorityRefs` を案内します。
+
 ## 0.10.0 (2026-11-28)
 
 S1000D Issue 4.2 向けのデータモジュールを作れるようにする、最低限の変更です（hub の `docs/notes/issue-4.2-survey.md`、Issue [shuji-bonji/s1000d-stack#14](https://github.com/shuji-bonji/s1000d-stack/issues/14)）。
