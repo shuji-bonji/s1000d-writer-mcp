@@ -123,7 +123,7 @@ const issueParam = {
   type: 'string',
   pattern: '^[0-9]+(\\.[0-9]+)*$',
   description:
-    'S1000D issue to build for, e.g. "7" or "4.2" (default "7"). It only changes the issue in xsi:noNamespaceSchemaLocation (S1000D_4-2 for "4.2"); the elements and attributes written are the same as for Issue 7. Whether they all exist in that issue is found by XSD validation, so S1000D_SPEC_DIR must hold the distribution of the same issue (its XSDs and default BREX). Ask the user which issue the project uses; do not choose it yourself.',
+    'S1000D issue to build for, e.g. "7" or "4.2" (default "7"). It only changes the issue in xsi:noNamespaceSchemaLocation (S1000D_4-2 for "4.2"); the elements and attributes written are the same as for Issue 7. What is known not to fit the issue is refused with error.code "input-error" and the place in the draft, never silently left out: before Issue 4.2 a section of a process data module cannot carry a title; before Issue 4.1 a publication module and a comment cannot be built. Anything else is found by XSD validation, so S1000D_SPEC_DIR must hold the distribution of the same issue (its XSDs and default BREX). Ask the user which issue the project uses; do not choose it yourself.',
   default: '7',
 } as const;
 const assetFormatsParam = {

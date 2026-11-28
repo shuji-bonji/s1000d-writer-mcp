@@ -1540,3 +1540,49 @@ describe('対象とする S1000D の版（issue）', () => {
     ).toBe(true);
   });
 });
+
+describe('その版に置けないものは、組み立てずに input-error を返す', () => {
+  it('convert_manual: Issue 4.1 では、節に題名のあるプロセス DM の行が input-error（…/title）になり、ほかは組み立てる', async () => {
+    useSpec(undefined);
+    const r = await call('convert_manual', {
+      manualPath: MANUAL,
+      allocation: allocation(),
+      securityClassification: '01',
+      issue: '4.1',
+    });
+    expect(r.isError).toBe(false);
+    const rows: Array<{ error?: { code: string; path: string }; xml?: string }> =
+      r.data.dataModules;
+    const refused = rows.filter((d) => d.error);
+    expect(refused.length).toBeGreaterThan(0);
+    for (const d of refused) {
+      expect(d.error!.code).toBe('input-error');
+      expect(d.error!.path).toMatch(/\/title$/);
+    }
+    expect(rows.filter((d) => d.xml).length).toBeGreaterThan(0);
+  });
+
+  it('create_comment: Issue 4.0 では input-error（/options/issue）', async () => {
+    useSpec(undefined);
+    const r = await call('create_comment', {
+      refs: [{ kind: 'dmRef', code: 'KENBAIKI-A-10-20-00-00A-040A-D' }],
+      commentType: 'q',
+      commentPriorityCode: 'cp01',
+      title: '用語の確認',
+      paragraphs: ['「予約」の定義を確認してほしい。'],
+      originator: {
+        enterpriseName: 'Kenbaiki Works',
+        address: { city: 'Tokyo', country: 'Japan' },
+      },
+      senderIdent: 'K0001',
+      modelIdentCode: 'KENBAIKI',
+      securityClassification: '01',
+      language: { languageIsoCode: 'ja', countryIsoCode: 'JP' },
+      brexDmRef: BREX_CODE,
+      issueDate: '2026-10-28',
+      yearOfDataIssue: 2026,
+      issue: '4.0',
+    });
+    expect(r.data.error).toMatchObject({ code: 'input-error', path: '/options/issue' });
+  });
+});
