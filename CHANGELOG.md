@@ -2,7 +2,7 @@
 
 ## 未リリース
 
-作業中の版を発行するツールを足しました（[shuji-bonji/s1000d-stack#29](https://github.com/shuji-bonji/s1000d-stack/issues/29)。hub の DECISIONS の D-44）。`releaseIssue` を持つ `@shuji-bonji/s1000d-core` が要ります（公開のときに、依存の版を上げます）。
+作業中の版を発行するツールを足しました（[shuji-bonji/s1000d-stack#29](https://github.com/shuji-bonji/s1000d-stack/issues/29)。hub の DECISIONS の D-44）。依存の `@shuji-bonji/s1000d-core` を `^0.22.0` に上げました（`releaseIssue` と、`startRevision` の `qualityAssurance` が入った版です）。
 
 ### 追加
 
