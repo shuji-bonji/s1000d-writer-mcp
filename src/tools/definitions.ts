@@ -430,7 +430,7 @@ export const tools: ToolDefinition[] = [
   {
     name: 'start_revision',
     description:
-      'Start an in-work issue of a RELEASED data module (issueInfo/@inWork "00") so that it can be changed by the S1000D rules. The result is a NEW document: issueNumber unchanged, inWork "01", issueType as given; the released issue is never changed. The change markup of the previous issue is removed (changeType / changeMark / reasonForUpdateRefIds, changeInline tags with their text kept, every reasonForUpdate) and elements marked changeType="delete" are removed; only those ranges of the original text are rewritten. issueType is REQUIRED and is the user\'s decision: "changed" (changes shown with change markup: then edit with edit_data_module marking), "revised" (reworked, no change markup), "status" (only the identification and status section), "new" only when starting from issue 001-00. Optional "reason" adds one reasonForUpdate to the in-work issue in the same call (with revised or status from issue 002 on, the default BREX requires one). Refused: a document already in work, a deleted issue, an id of a removed element that the rest still refers to. Not done: release (inWork back to "00", issueNumber + 1), issueDate, quality assurance. Returns started, xml (unless includeXml is false), previous, issueInfo, issueType, fileName, removed{}, reasonForUpdate, refusals[], newSchemaErrors[], referencedFromOtherObjects[], verification, fixes[]. With write: true the in-work issue is written under fileName beside "path" (or into the CSDB when xml was given); an existing file of that name is a write-conflict.',
+      'Start an in-work issue of a RELEASED data module (issueInfo/@inWork "00") so that it can be changed by the S1000D rules. The result is a NEW document: issueNumber unchanged, inWork "01", issueType as given; the released issue is never changed. The change markup of the previous issue is removed (changeType / changeMark / reasonForUpdateRefIds, changeInline tags with their text kept, every reasonForUpdate) and elements marked changeType="delete" are removed; only those ranges of the original text are rewritten. issueType is REQUIRED and is the user\'s decision: "changed" (changes shown with change markup: then edit with edit_data_module marking), "revised" (reworked, no change markup), "status" (only the identification and status section), "new" only when starting from issue 001-00. Optional "reason" adds one reasonForUpdate to the in-work issue in the same call (with revised or status from issue 002 on, the default BREX requires one). Refused: a document already in work, a deleted issue, an id of a removed element that the rest still refers to. Optional qualityAssurance: "unverified" sets the QA status back to unverified (a changed data module that needs re-verification goes back to unverified, Chap 3.7 Para 2.3; whether it needs it is the user\'s decision); when omitted, qualityAssurance is not changed. Not done here: release (use release_issue when the in-work issue is ready); issueDate is not changed. Returns started, xml (unless includeXml is false), previous, issueInfo, issueType, fileName, qualityAssurance[], removed{}, reasonForUpdate, refusals[], newSchemaErrors[], referencedFromOtherObjects[], verification, fixes[]. With write: true the in-work issue is written under fileName beside "path" (or into the CSDB when xml was given); an existing file of that name is a write-conflict.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -447,6 +447,12 @@ export const tools: ToolDefinition[] = [
           ...reasonParam,
           description:
             'Optional: one reason for update to add to the in-work issue (same as add_reason_for_update). If it cannot be added, the in-work issue is not started either.',
+        },
+        qualityAssurance: {
+          type: 'string',
+          enum: ['unverified'],
+          description:
+            'Optional: "unverified" sets qualityAssurance back to unverified, for a change that needs re-verification (Chap 3.7 Para 2.3). Ask the user whether the change needs re-verification; do not decide it. Omit to leave qualityAssurance as written. Refused when the document has no qualityAssurance element or more than one.',
         },
         product: productParam,
         write: writeParam,
@@ -486,6 +492,58 @@ export const tools: ToolDefinition[] = [
         maxFixes: maxFixesParam,
       },
       required: ['reason'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'release_issue',
+    description:
+      'Release an IN-WORK data module or publication module (issueInfo/@inWork other than "00"): the result is a NEW document with issueNumber + 1, inWork "00" and the given issueDate (000-NN becomes 001-00, 005-01 becomes 006-00). The in-work issue is never changed. Only those attribute values (and qualityAssurance, when asked) are rewritten in the original text; change markup and reasons for update are kept, because they describe this issue (start_revision removes them when the next revision starts). issueDate (YYYY-MM-DD) and qualityAssurance are REQUIRED and are the user\'s: the meaning of the issue date is a project decision, and a verification is never stated for you ("unverified", {first, second?} with tabtop / onobject / ttandoo, or "keep" to leave what is written). issueType is NOT changed; give it only when the in-work issue is still "new" and becomes 002 or later (then "changed", "revised" or "status"). Refused before anything is changed: a released issue, a deleted or reinstated issue, a document with change markup whose issueType may not carry it under the default BREX of its S1000D issue (Issue 7: changed, status, rinstate-changed, rinstate-status; Issue 4.0 to 4.2: changed, rinstate-changed), an issue 002 or later that is not "changed" and has no reasonForUpdate (BREX-S1-00038; add one with add_reason_for_update), an issue number the XSD cannot hold. Not done: data management lists and references from other objects are not updated (check them afterwards with s1000d-verify check_references and reconcile_dml); deleting or reinstating a data module. Returns released, xml (unless includeXml is false), previous, issueInfo, issueType, issueDate, qualityAssurance[], specIssue, fileName, refusals[], newSchemaErrors[], verification, fixes[]. With write: true the released issue is written under fileName beside "path" (or into the CSDB when xml was given); an existing file of that name is a write-conflict, and a result with any XSD error is never written.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: pathParam,
+        xml: xmlParam,
+        csdbDirs: csdbDirsParam,
+        issueDate: {
+          type: 'string',
+          pattern: '^\\d{4}-\\d{2}-\\d{2}$',
+          description:
+            "Issue date of the released issue, YYYY-MM-DD. Ask the user: what the date means (release to the CSDB, a delivery cut-off, …) is a project decision (BRDP-S1-00049). It is never filled in with today's date for you.",
+        },
+        qualityAssurance: {
+          anyOf: [
+            { type: 'string', enum: ['unverified', 'keep'] },
+            {
+              type: 'object',
+              properties: {
+                first: { type: 'string', enum: ['tabtop', 'onobject', 'ttandoo'] },
+                second: { type: 'string', enum: ['tabtop', 'onobject', 'ttandoo'] },
+              },
+              required: ['first'],
+              additionalProperties: false,
+            },
+          ],
+          description:
+            'QA status written to the released issue. "unverified": not verified. {first, second?}: the method of the first (and second) verification — tabtop (table top), onobject (on the Product), ttandoo (both). "keep": leave qualityAssurance as written. Ask the user; a verification is a fact only they can state. Anything but "keep" is refused when the document has no qualityAssurance element or more than one.',
+        },
+        issueType: {
+          type: 'string',
+          enum: ['changed', 'revised', 'status'],
+          description:
+            'Only when the in-work issue is still "new" and is released as issue 002 or later (from 002 on, issueType must not be "new"). Ask the user. In every other case omit it: issueType is not changed on release, and giving it is refused.',
+        },
+        product: productParam,
+        write: writeParam,
+        overwrite: overwriteParam,
+        includeXml: {
+          type: 'boolean',
+          description:
+            'Include the XML in the response (default: true when write is false, false when write is true).',
+        },
+        maxFixes: maxFixesParam,
+      },
+      required: ['issueDate', 'qualityAssurance'],
       additionalProperties: false,
     },
   },

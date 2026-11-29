@@ -1,5 +1,28 @@
 # Changelog
 
+## 未リリース
+
+作業中の版を発行するツールを足しました（[shuji-bonji/s1000d-stack#29](https://github.com/shuji-bonji/s1000d-stack/issues/29)。hub の DECISIONS の D-44）。`releaseIssue` を持つ `@shuji-bonji/s1000d-core` が要ります（公開のときに、依存の版を上げます）。
+
+### 追加
+
+- **`release_issue`（新しいツール。10 個目）。** 作業中の版（`inWork` が `00` でない DM・PM）から、発行済みの版を作ります。発行番号を 1 つ上げ、`inWork` を `00` にし、発行日を書きます。
+  - `issueDate`（`YYYY-MM-DD`）と `qualityAssurance`（`"unverified"`、`{ first, second? }`、`"keep"`）は必須で、サーバーは補いません。利用者に確かめます。
+  - `issueType` は変えません。`new` のまま始めた `001-NN` を発行するときだけ受け取ります。
+  - `write: true` のときは、発行済みの版を新しいファイル名（応答の `fileName`）で書きます。`path` を渡したときは同じフォルダーに、`xml` を渡したときは CSDB の書き込み先に書きます。作業中の版のファイルは変えず、取り除きもしません。同じ名前のファイルがあれば `write-conflict` です。
+  - **XSD のエラーが 1 つでもある結果は書きません。** `allowInvalid` は受け取りません。BREX の違反は止めずに、応答で返します。
+  - 変更の印と `issueType` の組、`reasonForUpdate` の有無、発行番号の桁は、core が発行後の版の番号で確かめて断ります。条件は、DM の S1000D の版（応答の `specIssue`）に合わせます。
+  - DML と、ほかの DM・PM の参照は書き換えません。`_notes` で、s1000d-verify-mcp の `check_references` と `reconcile_dml` を案内します。
+- **`start_revision` の `qualityAssurance`。** `"unverified"` を渡すと、作業中の版の品質保証の状態を `unverified` に戻します。省略したときは、これまでと同じに変えません。応答に `qualityAssurance[]`（書かれている状態）を足しました。
+
+### 変更
+
+- `start_revision` の説明文と `_notes` で、発行を `release_issue` に案内します（これまでは「このサーバーでは行わない」と書いていました）。
+
+### テスト
+
+- 自作の CSDB のテストを 2 件足しました（作業中の版を始める → 発行する → 同じ名前があれば書かない、の一連。理由の無い `revised` の版を断り、理由を足すと発行できること）。
+
 ## 0.11.0 (2026-11-29)
 
 依存の `@shuji-bonji/s1000d-core` を `^0.21.0` に上げました。

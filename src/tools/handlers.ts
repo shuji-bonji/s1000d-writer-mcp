@@ -24,6 +24,7 @@ import {
   formatPmc,
   readDataModuleInfo,
   readDmRef,
+  releaseIssue,
   sameDmc,
   startRevision,
   type Allocation,
@@ -42,7 +43,9 @@ import {
   type NodeLocation,
   type SchemaValidationError,
   type Product,
+  type QualityAssuranceInput,
   type ReasonForUpdateInput,
+  type ReleaseIssueType,
   type RevisionIssueType,
   type SegmentCategory,
   type VerificationStatus,
@@ -970,6 +973,7 @@ async function editDataModuleTool(args: Args) {
 const toolNames = (text: string): string =>
   text
     .replace(/\bstartRevision\b/g, 'start_revision')
+    .replace(/\breleaseIssue\b/g, 'release_issue')
     .replace(/\baddReasonForUpdate\b/g, 'add_reason_for_update')
     .replace(/\beditContent\b/g, 'edit_data_module');
 const withToolNames = <T extends { message: string }>(refusals: T[]): T[] =>
@@ -990,7 +994,12 @@ async function startRevisionTool(args: Args) {
   const reason = reasonArg(args.reason);
 
   const before = await verifyWithFixes(xml, pc, path);
-  const started = startRevision(xml, { issueType: str(args.issueType) as RevisionIssueType });
+  const started = startRevision(xml, {
+    issueType: str(args.issueType) as RevisionIssueType,
+    ...(args.qualityAssurance !== undefined
+      ? { qualityAssurance: args.qualityAssurance as 'unverified' }
+      : {}),
+  });
   // 理由を受け取ったら、作業中の版にした文書に続けて足す。足せなければ、版も始めない（1 つも適用しない）
   const withReason =
     started.started && reason ? addReasonForUpdate(started.xml, reason) : undefined;
@@ -1016,7 +1025,18 @@ async function startRevisionTool(args: Args) {
           : []),
         ...(refusals.some((r) => r.reason === 'already-in-work')
           ? [
-              'The document is already an in-work issue: edit it with edit_data_module (marking) or add a reason with add_reason_for_update.',
+              'The document is already an in-work issue: edit it with edit_data_module (marking) or add a reason with add_reason_for_update, and release it with release_issue.',
+            ]
+          : []),
+        ...(refusals.some((r) =>
+          [
+            'quality-assurance-input-error',
+            'no-quality-assurance',
+            'multiple-quality-assurance',
+          ].includes(r.reason),
+        )
+          ? [
+              'qualityAssurance takes only "unverified" here, and only for a document with exactly one qualityAssurance element. Omit it to leave the QA status as written; the QA status of the released issue is stated with release_issue.',
             ]
           : []),
         ...STANDARD_NOTES,
@@ -1090,6 +1110,7 @@ async function startRevisionTool(args: Args) {
     issueInfo: started.issueInfo,
     issueType: started.issueType,
     ...(derived ? { fileName: derived } : {}),
+    ...(started.qualityAssurance ? { qualityAssurance: started.qualityAssurance } : {}),
     removed: started.removed,
     ...(withReason?.reasonForUpdate ? { reasonForUpdate: withReason.reasonForUpdate } : {}),
     refusals: [],
@@ -1102,7 +1123,7 @@ async function startRevisionTool(args: Args) {
     _notes: [
       'An in-work issue was made from the released issue: inWork is "01", issueNumber is unchanged, issueType is the value given. The change markup and the reasons for update of the previous issue were removed (removed{}); elements marked changeType="delete" in the previous issue are gone. Only those ranges of the original text were rewritten.',
       // 元の版を変えないことは、core の notes（下の started.notes）が書く。ここでは重ねて書かない
-      'Edit the in-work issue (fileName) from now on (edit_data_module with marking, add_reason_for_update). Releasing it (inWork back to "00", issueNumber + 1, issueDate, quality assurance) is not done by this server.',
+      'Edit the in-work issue (fileName) from now on (edit_data_module with marking, add_reason_for_update). When it is ready, release it with release_issue (inWork back to "00", issueNumber + 1, issueDate, quality assurance).',
       ...(added.length > 0
         ? [
             'newSchemaErrors[] lists XSD errors that the document did not have before (usually a parent left without a required child after an element marked changeType="delete" was removed). Such a result is never written.',
@@ -1386,6 +1407,160 @@ async function applySegmentsTool(args: Args) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// release_issue
+
+async function releaseIssueTool(args: Args) {
+  const path = str(args.path);
+  const xml = loadXml({ path, xml: str(args.xml) }, LIMITS.maxInlineXmlBytes);
+  const ctx: ContextOptions = { extraDirs: strArray(args.csdbDirs) };
+  const pc = makePipelineContext(ctx, { product: productArg(args.product) });
+  const write = args.write === true;
+  const includeXml = typeof args.includeXml === 'boolean' ? args.includeXml : !write;
+  const maxFixes = int(args.maxFixes, LIMITS.defaultMaxFixes, 1, LIMITS.maxMaxFixes);
+
+  const before = await verifyWithFixes(xml, pc, path);
+  const released = releaseIssue(xml, {
+    issueDate: args.issueDate as string,
+    qualityAssurance: args.qualityAssurance as QualityAssuranceInput,
+    ...(args.issueType !== undefined ? { issueType: args.issueType as ReleaseIssueType } : {}),
+  });
+
+  if (!released.released) {
+    const refusals = withToolNames(released.refusals);
+    const has = (...reasons: string[]) => refusals.some((r) => reasons.includes(r.reason));
+    return {
+      released: false,
+      ...(includeXml ? { xml } : {}),
+      ...(released.previous ? { previous: released.previous } : {}),
+      ...(released.specIssue ? { specIssue: released.specIssue } : {}),
+      refusals,
+      newSchemaErrors: [],
+      verification: before.result.status,
+      ...summarizeFixes(before, maxFixes),
+      written: [],
+      _notes: [
+        'The issue was not released (all or nothing). refusals[] gives the reason; "verification" and fixes[] describe the document as it was given.',
+        ...(has('issue-date-input-error')
+          ? [
+              "issueDate is the user's: ask which date the project uses as the issue date and pass it as YYYY-MM-DD. Do not fill in today's date on your own.",
+            ]
+          : []),
+        ...(has(
+          'quality-assurance-input-error',
+          'no-quality-assurance',
+          'multiple-quality-assurance',
+        )
+          ? [
+              'qualityAssurance is the user\'s: ask whether the issue is unverified, verified (and how: tabtop, onobject, ttandoo), or to be left as written ("keep"). Do not choose it.',
+            ]
+          : []),
+        ...(has('issue-type-input-error')
+          ? [
+              'issueType is not changed on release. It is asked for only when an in-work issue that is still "new" is released as 002 or later; then it is the user\'s decision (changed / revised / status).',
+            ]
+          : []),
+        ...(has('not-in-work')
+          ? [
+              'The document is a released issue (inWork "00"). To change it, call start_revision first, edit the in-work issue, then release that.',
+            ]
+          : []),
+        ...(has('reason-for-update-missing')
+          ? [
+              'Add a reason for update to the in-work issue with add_reason_for_update (ask the user for the text and the updateReasonType), then call release_issue again.',
+            ]
+          : []),
+        ...(has('change-marks-need-issue-type')
+          ? [
+              'The change markup and issueType of the in-work issue do not go together for a released issue. Nothing here fixes that for you: tell the user which issueType the document has and that it carries change markup.',
+            ]
+          : []),
+        ...released.notes.map(toolNames),
+        ...STANDARD_NOTES,
+        ...configNotes(ctx),
+      ],
+    };
+  }
+
+  const out = released.xml;
+  const issueInfo = released.issueInfo!;
+  // DM は core が返す名前。そのほか（PM など）は、path の名前の版の部分だけを書き換える
+  const derived =
+    released.fileName ??
+    (path
+      ? (() => {
+          const base = path.replace(/^.*[\\/]/, '');
+          const next = base.replace(
+            /_\d{3,5}-\d{2}(?=[_.])/,
+            `_${issueInfo.issueNumber}-${issueInfo.inWork}`,
+          );
+          return next !== base ? next : undefined;
+        })()
+      : undefined);
+  const after = await verifyWithFixes(out, pc, derived ?? path);
+  const added = newSchemaErrors(before.result.schema.errors, after.result.schema.errors);
+
+  let outcome: WriteOutcome | undefined;
+  if (write) {
+    if (after.result.status.schema.state === 'invalid') {
+      // 発行では、XSD のエラーが 1 つでもある結果は書かない（allowInvalid は受け取らない。D-44 の RL-7）
+      outcome = {
+        skipped: {
+          reason: 'schema-invalid',
+          detail: `The released issue is not valid against the XSD (${after.result.status.schema.errorCount ?? '?'} error(s)); nothing was written. A released issue is never written with XSD errors: correct the in-work issue first.`,
+        },
+      };
+    } else if (!derived) {
+      outcome = {
+        skipped: {
+          reason: 'no-csdb-dir',
+          detail: 'The file name of the released issue could not be derived; pass path.',
+        },
+      };
+    } else {
+      // 作業中の版のファイルは変えない。path があれば同じフォルダーに、無ければ CSDB の書き込み先に、新しい名前で書く
+      const source = path ? new DirectoryCsdbSource([dirname(resolve(path))]) : writableSource(ctx);
+      outcome = tryWriteText(source, derived, out, {
+        overwrite: args.overwrite === true,
+        verification: after.result.status,
+      });
+    }
+  }
+
+  const summary = summarizeFixes(after, maxFixes);
+  return {
+    released: true,
+    ...(includeXml ? { xml: out } : {}),
+    previous: released.previous,
+    issueInfo,
+    ...(released.issueType ? { issueType: released.issueType } : {}),
+    issueDate: released.issueDate,
+    ...(released.qualityAssurance ? { qualityAssurance: released.qualityAssurance } : {}),
+    ...(released.specIssue ? { specIssue: released.specIssue } : {}),
+    ...(derived ? { fileName: derived } : {}),
+    refusals: [],
+    newSchemaErrors: added,
+    verification: after.result.status,
+    ...summary,
+    written: outcome?.written ? [outcome.written] : [],
+    ...(outcome?.skipped ? { writeSkipped: outcome.skipped } : {}),
+    _notes: [
+      'A released issue was made from the in-work issue: issueNumber is one higher, inWork is "00", issueDate is the date given. Only those values (and qualityAssurance, when asked) were rewritten in the original text.',
+      'After writing, check what still names the older issue: s1000d-verify check_references (dmRef / pmRef with issueInfo) and reconcile_dml (data management lists). This server does not update them, and it does not remove the file of the in-work issue.',
+      ...(added.length > 0
+        ? ['newSchemaErrors[] lists XSD errors that the in-work issue did not have.']
+        : []),
+      ...released.notes.map(toolNames),
+      ...fixNotes([], summary),
+      ...(write
+        ? writeNotes(write, outcome)
+        : [includeXml ? NOT_WRITTEN_NOTE : NOT_WRITTEN_NO_XML_NOTE]),
+      ...STANDARD_NOTES,
+      ...configNotes(ctx),
+    ],
+  };
+}
+
 export const toolHandlers: Record<string, ToolHandler> = {
   build_data_module: buildDataModuleTool,
   convert_manual: convertManualTool,
@@ -1393,6 +1568,7 @@ export const toolHandlers: Record<string, ToolHandler> = {
   edit_data_module: editDataModuleTool,
   start_revision: startRevisionTool,
   add_reason_for_update: addReasonForUpdateTool,
+  release_issue: releaseIssueTool,
   create_comment: createCommentTool,
   extract_segments: extractSegmentsTool,
   apply_segments: applySegmentsTool,

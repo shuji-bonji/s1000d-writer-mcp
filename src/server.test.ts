@@ -141,7 +141,7 @@ describe('server', () => {
     expect(text).toContain('S1000D_SPEC_DIR');
     expect(text).toContain('input-error');
   });
-  it('9 ツールがすべて登録されている', async () => {
+  it('10 ツールがすべて登録されている', async () => {
     const listed = (await client.listTools()).tools.map((t) => t.name).sort();
     expect(listed).toEqual(
       [
@@ -153,6 +153,7 @@ describe('server', () => {
         'create_comment',
         'edit_data_module',
         'extract_segments',
+        'release_issue',
         'start_revision',
       ].sort(),
     );
@@ -888,6 +889,144 @@ describe('start_revision / marking / add_reason_for_update', () => {
     // core の関数名ではなく、ツールの名前で案内する
     expect(direct.data.refusals[0].message).toContain('start_revision');
     expect(JSON.stringify(direct.data)).not.toMatch(/startRevision|addReasonForUpdate|editContent/);
+  });
+
+  it('release_issue は、作業中の版を発行済みの版として新しいファイルに書く', async () => {
+    useSpec(SPEC);
+    const dir = csdb();
+    const RELEASED = NAME.replace('_001-00_', '_002-00_');
+
+    // 発行済みの版は発行できない
+    const notInWork = await call('release_issue', {
+      path: join(dir, NAME),
+      csdbDirs: [dir],
+      issueDate: '2026-11-29',
+      qualityAssurance: 'keep',
+      write: true,
+    });
+    expect(notInWork.data.released).toBe(false);
+    expect(notInWork.data.refusals[0].reason).toBe('not-in-work');
+    expect(notInWork.data._notes.join(' ')).toContain('start_revision');
+
+    // 検証をやり直す変更として、作業中の版を始める
+    const started = await call('start_revision', {
+      path: join(dir, NAME),
+      csdbDirs: [dir],
+      issueType: 'changed',
+      qualityAssurance: 'unverified',
+      write: true,
+    });
+    expect(started.data.started).toBe(true);
+    expect(started.data.qualityAssurance).toEqual([{ unverified: true }]);
+    expect(started.data._notes.join(' ')).toContain('release_issue');
+    const inWorkFile = join(dir, IN_WORK);
+    const inWork = readFileSync(inWorkFile, 'utf8');
+    expect(inWork).toContain('<unverified/>');
+
+    // 発行日と検証の状態は必須で、サーバーは補わない
+    clearCaches();
+    const noDate = await call('release_issue', {
+      path: inWorkFile,
+      csdbDirs: [dir],
+      issueDate: '2026-02-30',
+      qualityAssurance: 'keep',
+      write: true,
+    });
+    expect(noDate.data.released).toBe(false);
+    expect(noDate.data.refusals[0].reason).toBe('issue-date-input-error');
+    expect(noDate.data.written).toEqual([]);
+    const extraType = await call('release_issue', {
+      path: inWorkFile,
+      csdbDirs: [dir],
+      issueDate: '2026-11-29',
+      qualityAssurance: 'keep',
+      issueType: 'revised',
+    });
+    expect(extraType.data.refusals[0].reason).toBe('issue-type-input-error');
+    // core の関数名ではなく、ツールの名前で案内する
+    expect(JSON.stringify(notInWork.data) + JSON.stringify(extraType.data)).not.toMatch(
+      /startRevision|releaseIssue|addReasonForUpdate|editContent/,
+    );
+
+    const released = await call('release_issue', {
+      path: inWorkFile,
+      csdbDirs: [dir],
+      issueDate: '2026-11-29',
+      qualityAssurance: { first: 'tabtop' },
+      write: true,
+    });
+    expect(released.isError).toBe(false);
+    expect(released.data.released).toBe(true);
+    expect(released.data.previous).toEqual({
+      issueInfo: { issueNumber: '001', inWork: '01' },
+      issueType: 'changed',
+    });
+    expect(released.data.issueInfo).toEqual({ issueNumber: '002', inWork: '00' });
+    expect(released.data.issueType).toBe('changed');
+    expect(released.data.issueDate).toBe('2026-11-29');
+    expect(released.data.qualityAssurance).toEqual([{ unverified: false, first: 'tabtop' }]);
+    expect(released.data.fileName).toBe(RELEASED);
+    expect(released.data.newSchemaErrors).toEqual([]);
+    const file = join(dir, RELEASED);
+    expect(released.data.written).toEqual([file]);
+    expect(released.data.xml).toBeUndefined();
+    expect(released.data._notes.join(' ')).toContain('check_references');
+    // 作業中の版のファイルは変えない
+    expect(readFileSync(inWorkFile, 'utf8')).toBe(inWork);
+    const out = readFileSync(file, 'utf8');
+    expect(out).toContain('<issueInfo issueNumber="002" inWork="00"/>');
+    expect(out).toContain('year="2026" month="11" day="29"');
+    expect(out).toContain('<firstVerification verificationType="tabtop"/>');
+    expect(out).toContain('<dmStatus issueType="changed">');
+
+    // 同じ名前があれば書かない
+    const again = await call('release_issue', {
+      path: inWorkFile,
+      csdbDirs: [dir],
+      issueDate: '2026-11-30',
+      qualityAssurance: 'keep',
+      write: true,
+    });
+    expect(again.data.writeSkipped.reason).toBe('write-conflict');
+    expect(readFileSync(file, 'utf8')).toBe(out);
+  });
+
+  it('release_issue は、理由の無い revised の版を断り、理由を足すと発行できる', async () => {
+    useSpec(SPEC);
+    const dir = csdb();
+    const started = await call('start_revision', {
+      path: join(dir, NAME),
+      csdbDirs: [dir],
+      issueType: 'revised',
+    });
+    expect(started.data.started).toBe(true);
+    const refused = await call('release_issue', {
+      xml: started.data.xml,
+      csdbDirs: [dir],
+      issueDate: '2026-11-29',
+      qualityAssurance: 'unverified',
+    });
+    expect(refused.data.released).toBe(false);
+    expect(refused.data.refusals[0].reason).toBe('reason-for-update-missing');
+    expect(refused.data._notes.join(' ')).toContain('add_reason_for_update');
+
+    const reason = await call('add_reason_for_update', {
+      xml: started.data.xml,
+      csdbDirs: [dir],
+      reason: { text: '全体を書き直した。', updateReasonType: 'urt02' },
+    });
+    expect(reason.data.added).toBe(true);
+    const released = await call('release_issue', {
+      xml: reason.data.xml,
+      csdbDirs: [dir],
+      issueDate: '2026-11-29',
+      qualityAssurance: 'unverified',
+    });
+    expect(released.data.released).toBe(true);
+    expect(released.data.issueInfo).toEqual({ issueNumber: '002', inWork: '00' });
+    expect(released.data.qualityAssurance).toEqual([{ unverified: true }]);
+    expect(released.data.written).toEqual([]);
+    expect(released.data.xml).toContain('<issueInfo issueNumber="002" inWork="00"/>');
   });
 });
 
