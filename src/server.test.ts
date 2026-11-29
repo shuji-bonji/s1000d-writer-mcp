@@ -971,6 +971,12 @@ describe('start_revision / marking / add_reason_for_update', () => {
     expect(released.data.written).toEqual([file]);
     expect(released.data.xml).toBeUndefined();
     expect(released.data._notes.join(' ')).toContain('check_references');
+    // 同じ内容は、_notes に 1 度だけ書く（core の notes と重ねない）
+    const notes: string[] = released.data._notes;
+    expect(notes.filter((n) => /in-work issue is not changed/.test(n))).toHaveLength(1);
+    expect(notes.filter((n) => /Released 001-01 as 002-00/.test(n))).toHaveLength(1);
+    expect(notes.filter((n) => /data management lists/i.test(n))).toHaveLength(1);
+    expect(notes.filter((n) => /issueNumber is one higher/.test(n))).toHaveLength(0);
     // 作業中の版のファイルは変えない
     expect(readFileSync(inWorkFile, 'utf8')).toBe(inWork);
     const out = readFileSync(file, 'utf8');

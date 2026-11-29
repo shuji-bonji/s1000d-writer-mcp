@@ -1545,8 +1545,9 @@ async function releaseIssueTool(args: Args) {
     written: outcome?.written ? [outcome.written] : [],
     ...(outcome?.skipped ? { writeSkipped: outcome.skipped } : {}),
     _notes: [
-      'A released issue was made from the in-work issue: issueNumber is one higher, inWork is "00", issueDate is the date given. Only those values (and qualityAssurance, when asked) were rewritten in the original text.',
-      'After writing, check what still names the older issue: s1000d-verify check_references (dmRef / pmRef with issueInfo) and reconcile_dml (data management lists). This server does not update them, and it does not remove the file of the in-work issue.',
+      // 何を発行したか、作業中の版と DML・参照を変えないことは、core の notes（下の released.notes）が書く。ここでは重ねて書かない
+      'Only issueNumber, inWork and issueDate (and qualityAssurance, when asked) were rewritten; the rest of the text is the same as in the in-work issue, whose file stays in the CSDB (this server does not remove it).',
+      'The checks named below are s1000d-verify check_references (dmRef / pmRef that carry issueInfo) and reconcile_dml.',
       ...(added.length > 0
         ? ['newSchemaErrors[] lists XSD errors that the in-work issue did not have.']
         : []),

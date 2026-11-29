@@ -1,6 +1,6 @@
 # Changelog
 
-## 未リリース
+## 0.12.0 (2026-11-29)
 
 作業中の版を発行するツールを足しました（[shuji-bonji/s1000d-stack#29](https://github.com/shuji-bonji/s1000d-stack/issues/29)。hub の DECISIONS の D-44）。依存の `@shuji-bonji/s1000d-core` を `^0.22.0` に上げました（`releaseIssue` と、`startRevision` の `qualityAssurance` が入った版です）。
 
@@ -13,6 +13,7 @@
   - **XSD のエラーが 1 つでもある結果は書きません。** `allowInvalid` は受け取りません。BREX の違反は止めずに、応答で返します。
   - 変更の印と `issueType` の組、`reasonForUpdate` の有無、発行番号の桁は、core が発行後の版の番号で確かめて断ります。条件は、DM の S1000D の版（応答の `specIssue`）に合わせます。
   - DML と、ほかの DM・PM の参照は書き換えません。`_notes` で、s1000d-verify-mcp の `check_references` と `reconcile_dml` を案内します。
+  - `_notes` には、同じ内容の文を 2 つ並べません。何を発行したか、作業中の版と DML・参照を変えないことは core の文が書き、このサーバーの文は、書き換えた範囲とツールの名前だけを書きます。
 - **`start_revision` の `qualityAssurance`。** `"unverified"` を渡すと、作業中の版の品質保証の状態を `unverified` に戻します。省略したときは、これまでと同じに変えません。応答に `qualityAssurance[]`（書かれている状態）を足しました。
 
 ### 変更
