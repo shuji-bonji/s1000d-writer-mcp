@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.15.0 (2026-12-01)
+
+新しく作るときの既定の S1000D の Issue を、設定で決められるようにしました（[shuji-bonji/s1000d-stack#35](https://github.com/shuji-bonji/s1000d-stack/issues/35)、D-46）。英字の付いたパッチの版（`4.1.A`）を、元の版と区別して扱います（[shuji-bonji/s1000d-stack#36](https://github.com/shuji-bonji/s1000d-stack/issues/36)）。依存の `@shuji-bonji/s1000d-core` を `^0.26.0` に上げました。
+
+> [!IMPORTANT]
+> 既存の結果が変わります。
+>
+> - `build_data_module`・`convert_manual`・`create_comment` の `_notes` に、どの Issue で作ったかを書く文が 1 つ増えます（`issue` を省いて Issue 7 で作ったときも書きます）。
+> - Issue 4.1 の配布物を置いた環境では、`S1000D_4-1-A` を宣言した文書の `verification.target.issue` と `verification.schema.issue` が `4.1` ではなく `4.1.A` になり、Patch 4.1.A の XSD だけで検証します。`S1000D_4-1` を宣言した文書は、Patch 4.1.A の XSD を使わなくなります（s1000d-core 0.26.0）。
+>
+> 設定を足さなければ、作る Issue はこれまでと同じ Issue 7 です。
+
+### 追加
+
+- **設定 `defaultIssue`（環境変数は `S1000D_DEFAULT_ISSUE`）。** `build_data_module`・`convert_manual`・`create_comment` が、引数 `issue` を省いたときに使う S1000D の Issue です。設定ファイル（`~/.config/s1000d-stack/config.json`）には `"defaultIssue": "4.2"` のように文字列で書きます。版が決まる順番は、引数 `issue`、`S1000D_DEFAULT_ISSUE`、設定ファイルの `defaultIssue`、組み込みの既定（Issue 7）です。
+- **`_notes` に、作った Issue と、それがどこから決まったかを書きます。** 引数で渡したときは `issue: built for S1000D Issue 4.2, as given in "issue".`、設定から決まったときは設定の場所（`S1000D_DEFAULT_ISSUE` か、設定ファイルのパス）、どちらも無いときは組み込みの既定であることを書きます。
+- 引数 `issue` と設定 `defaultIssue` に、英字の付いたパッチの版（`"4.1.A"`）を渡せます。作った文書は `S1000D_4-1-A` を宣言します。
+
+### 変更
+
+- 設定の値が Issue として読めないとき（`"Issue 4.2"`、数の `4.2` など）は、その値を使わずに Issue 7 で作り、設定の誤りを `_notes` に書きます。
+- 設定した Issue に置けないものを下書きが含むときは、これまでと同じく、組み立てずに `error.code: "input-error"` を返します。版を設定から決めたときは、`error.detail` の末尾に、どの Issue で作ろうとしたかと、その Issue がどの設定から決まったかを添えます。
+- 設定した Issue の配布物が置かれていないときは、これまでと同じく、XML は返しますが、検証せず、書き込みません（`writeSkipped.reason` は `schema-issue-mismatch`）。
+- 引数 `issue` の入力スキーマから `default: "7"` を外しました。省いたときの Issue が、設定によって変わるためです。
+- 既にある文書を扱うツール（`apply_fixes`・`edit_data_module`・`start_revision`・`add_reason_for_update`・`release_issue`・`extract_segments`・`apply_segments`）は、設定を使いません。文書の Issue は、これまでと同じく文書ごとに読みます。
+
+### テスト
+
+- 自作のテストを 6 件足し、1 件を書き換えました（`src/server.test.ts`）。
+
 ## 0.14.0 (2026-11-30)
 
 文書の版と違う版の XSD しか無いときは、検証せず、書き込まないようにしました（[shuji-bonji/s1000d-stack#33](https://github.com/shuji-bonji/s1000d-stack/issues/33)）。依存の `@shuji-bonji/s1000d-core` を `^0.25.0` に上げました。

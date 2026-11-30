@@ -6,6 +6,7 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import {
+  CommentInputError,
   CsdbIndex,
   DraftInputError,
   DirectoryCsdbSource,
@@ -26,6 +27,7 @@ import {
   readDataModuleInfo,
   readDmRef,
   releaseIssue,
+  resolveBuildIssue,
   sameDmc,
   startRevision,
   type Allocation,
@@ -47,12 +49,13 @@ import {
   type QualityAssuranceInput,
   type ReasonForUpdateInput,
   type ReleaseIssueType,
+  type ResolvedBuildIssue,
   type RevisionIssueType,
   type SegmentCategory,
   type VerificationStatus,
 } from '@shuji-bonji/s1000d-core';
 import { validateManual, type Manual } from '@shuji-bonji/experiential-manual-model';
-import { LIMITS, specDir } from '../config.js';
+import { LIMITS, specDir, stackConfig } from '../config.js';
 import { manualToDrafts, type ConvertedDraft } from '../convert/index.js';
 import {
   configNotes,
@@ -101,15 +104,44 @@ function productArg(v: unknown): Product | undefined {
 function issuePolicyArg(v: unknown): IssuePolicy | undefined {
   return v === 'increment-issue' || v === 'increment-inwork' || v === 'keep' ? v : undefined;
 }
-/** 対象とする S1000D の版（ツール引数 `issue`）。省いたときは undefined（core の既定は "7"） */
+/** 対象とする S1000D の版（ツール引数 `issue`）。省いたときは undefined */
 function issueArg(v: unknown): string | undefined {
   if (v === undefined || v === null) return undefined;
   if (!isIssueString(v))
     throw new DraftInputError(
       '/issue',
-      `issue must look like "7" or "4.2" (digits separated by "."), got ${JSON.stringify(v)}`,
+      `issue must look like "7", "4.2" or "4.1.A" (digits separated by ".", optionally followed by one upper-case patch letter), got ${JSON.stringify(v)}`,
     );
   return v;
+}
+/**
+ * 新しく作るときの S1000D の版。ツール引数 `issue`、設定（S1000D_DEFAULT_ISSUE・設定ファイルの defaultIssue）、
+ * 組み込みの既定（Issue 7）の順で決める（core の resolveBuildIssue。shuji-bonji/s1000d-stack#35）
+ */
+function buildIssue(args: Args): ResolvedBuildIssue {
+  return resolveBuildIssue(issueArg(args.issue), stackConfig());
+}
+/** 入力の誤りの説明に添える文。版を設定から決めたときだけ（引数で渡した版は、呼んだ側が知っている） */
+function issueContext(resolved: ResolvedBuildIssue): string {
+  return resolved.source === 'env' || resolved.source === 'config'
+    ? ` (${resolved.note.replace(/^issue: built/, 'This was to be built')})`
+    : '';
+}
+/**
+ * 組み立てを行い、入力の誤り（DraftInputError・CommentInputError）には、版がどこから決まったかを添えて投げ直す。
+ * 設定した版に置けないものを下書きが含むとき、呼んだ側は版を渡していないので、どの版の決まりで断られたかが分からないため
+ */
+function withIssueContext<T>(resolved: ResolvedBuildIssue, build: () => T): T {
+  try {
+    return build();
+  } catch (e) {
+    const suffix = issueContext(resolved);
+    if (suffix && e instanceof DraftInputError)
+      throw new DraftInputError(e.path, e.detail + suffix);
+    if (suffix && e instanceof CommentInputError)
+      throw new CommentInputError(e.path, e.detail + suffix);
+    throw e;
+  }
 }
 function assetFormatsArg(v: unknown): Record<string, GraphicFormat> | undefined {
   return v && typeof v === 'object' ? (v as Record<string, GraphicFormat>) : undefined;
@@ -214,14 +246,15 @@ async function buildDataModuleTool(args: Args) {
   const ctx: ContextOptions = { extraDirs: strArray(args.csdbDirs) };
   const index = csdbIndex(ctx);
 
+  const resolvedIssue = buildIssue(args);
   const options: BuildOptions = {
     index,
     specDirs: specDirs(),
     issuePolicy: issuePolicyArg(args.issuePolicy),
     assetFormats: assetFormatsArg(args.assetFormats),
-    issue: issueArg(args.issue),
+    issue: resolvedIssue.issue,
   };
-  const built = buildDataModule(draft, allocation, options);
+  const built = withIssueContext(resolvedIssue, () => buildDataModule(draft, allocation, options));
 
   const pc = makePipelineContext(ctx, { csdb: index, product: productArg(args.product) });
   const loop = await verifyAndAutoFix(built.xml, pc, {
@@ -230,7 +263,7 @@ async function buildDataModuleTool(args: Args) {
   });
   const id = identityOf(loop.xml, built);
   const ledger = { ...built.ledger };
-  const notes = [...built.notes];
+  const notes = [resolvedIssue.note, ...built.notes];
   if (
     draft.sourceId &&
     id.dmCode &&
@@ -306,7 +339,8 @@ function loadManual(args: Args): { manual: unknown; baseDir?: string } {
 }
 
 async function convertManualTool(args: Args) {
-  const issue = issueArg(args.issue);
+  const resolvedIssue = buildIssue(args);
+  const issue = resolvedIssue.issue;
   const { manual: rawManual, baseDir } = loadManual(args);
   const validation = validateManual(rawManual);
   if (!validation.ok) {
@@ -380,7 +414,11 @@ async function convertManualTool(args: Args) {
         const err = e as Error & { path: string; detail: string };
         entries.push({
           item,
-          error: { code: 'input-error', path: err.path, detail: `${item.sourceId}: ${err.detail}` },
+          error: {
+            code: 'input-error',
+            path: err.path,
+            detail: `${item.sourceId}: ${err.detail}${issueContext(resolvedIssue)}`,
+          },
         });
       } else throw e;
     }
@@ -528,7 +566,8 @@ async function convertManualTool(args: Args) {
   const failed = rows.filter((r) => 'error' in r && r.error).length;
   const notes = [
     ...conv.notes,
-    ...(issue !== undefined && issue !== '7'
+    resolvedIssue.note,
+    ...(issue !== '7'
       ? [
           `issue: every data module was built for S1000D Issue ${issue} (only xsi:noNamespaceSchemaLocation differs from an Issue 7 build).`,
         ]
@@ -1301,8 +1340,10 @@ async function createCommentTool(args: Args) {
     issueType: args.issueType,
     remarks: args.remarks,
   };
-  const issue = issueArg(args.issue);
-  const built = buildComment(input, { index, specDirs: specDirs(), issue });
+  const resolvedIssue = buildIssue(args);
+  const built = withIssueContext(resolvedIssue, () =>
+    buildComment(input, { index, specDirs: specDirs(), issue: resolvedIssue.issue }),
+  );
   const pc = makePipelineContext(ctx, { csdb: index });
   const v = await verifyWithFixes(built.xml, pc, built.fileName);
   const summary = summarizeFixes(
@@ -1326,6 +1367,7 @@ async function createCommentTool(args: Args) {
     written: outcome?.written ? [outcome.written] : [],
     ...(outcome?.skipped ? { writeSkipped: outcome.skipped } : {}),
     _notes: [
+      resolvedIssue.note,
       ...built.notes,
       'commentType, commentPriorityCode, responseType and issueType are written as given; their meaning is decided by the project and its BREX, not here.',
       ...fixNotes([], summary),

@@ -1714,10 +1714,152 @@ describe('対象とする S1000D の版（issue）', () => {
     expect(r.data.xml).toContain('http://www.s1000d.org/S1000D_4-2/xml_schema_flat/');
     expect(r.data.xml.replace('S1000D_4-2/', 'S1000D_7/')).toBe(base.data.xml);
     expect(r.data.verification.target.issue).toBe('4.2');
-    expect(base.data._notes.some((n: string) => n.startsWith('issue:'))).toBe(false);
-    expect(
-      r.data._notes.some((n: string) => n.startsWith('issue: built for S1000D Issue 4.2')),
-    ).toBe(true);
+    // どの版で作ったかと、それがどこから決まったかを、省いたときも書く（#35）
+    expect(base.data._notes.filter((n: string) => n.startsWith('issue:'))).toEqual([
+      expect.stringContaining('built for S1000D Issue 7, the built-in default'),
+    ]);
+    expect(r.data._notes.filter((n: string) => n.startsWith('issue:'))[0]).toBe(
+      'issue: built for S1000D Issue 4.2, as given in "issue".',
+    );
+  });
+
+  describe('新しく作るときの既定の版の設定（#35）', () => {
+    const withConfig = (body: unknown) => {
+      const path = join(tmp(), 'config.json');
+      writeFileSync(path, JSON.stringify(body));
+      process.env.S1000D_CONFIG = path;
+      return path;
+    };
+    afterEach(() => {
+      // beforeAll と同じ、存在しない設定ファイルに戻す
+      process.env.S1000D_CONFIG = join(tmpdir(), 's1000d-no-such-config.json');
+      delete process.env.S1000D_DEFAULT_ISSUE;
+    });
+    const issueNotes = (r: { data: { _notes: string[] } }) =>
+      r.data._notes.filter((n) => n.startsWith('issue:'));
+
+    it('build_data_module: issue を省くと設定の版で作り、渡すと引数が優先する', async () => {
+      useSpec(undefined);
+      const path = withConfig({ defaultIssue: '4.2' });
+      const omitted = await call('build_data_module', { draft: draft(), allocation: allocation() });
+      expect(omitted.isError).toBe(false);
+      expect(omitted.data.xml).toContain('http://www.s1000d.org/S1000D_4-2/xml_schema_flat/');
+      expect(omitted.data.verification.target.issue).toBe('4.2');
+      expect(issueNotes(omitted)[0]).toContain(
+        'built for S1000D Issue 4.2, the default set by the user',
+      );
+      expect(issueNotes(omitted)[0]).toContain(`"defaultIssue" in ${path}`);
+      const given = await call('build_data_module', {
+        draft: draft(),
+        allocation: allocation(),
+        issue: '7',
+      });
+      expect(given.data.xml).toContain('http://www.s1000d.org/S1000D_7/xml_schema_flat/');
+      expect(issueNotes(given)).toEqual(['issue: built for S1000D Issue 7, as given in "issue".']);
+    });
+
+    it('S1000D_DEFAULT_ISSUE は設定ファイルより優先する。パッチの版（4.1.A）も設定できる', async () => {
+      useSpec(undefined);
+      withConfig({ defaultIssue: '4.2' });
+      process.env.S1000D_DEFAULT_ISSUE = '4.1.A';
+      const r = await call('build_data_module', { draft: draft(), allocation: allocation() });
+      expect(r.data.xml).toContain('http://www.s1000d.org/S1000D_4-1-A/xml_schema_flat/');
+      expect(r.data.verification.target.issue).toBe('4.1.A');
+      expect(issueNotes(r)[0]).toContain('the default set by the user in S1000D_DEFAULT_ISSUE');
+    });
+
+    it('設定の値が版として読めなければ、使わずに Issue 7 で作り、設定の誤りを _notes に書く', async () => {
+      useSpec(undefined);
+      withConfig({ defaultIssue: 'Issue 4.2' });
+      const r = await call('build_data_module', { draft: draft(), allocation: allocation() });
+      expect(r.isError).toBe(false);
+      expect(r.data.xml).toContain('http://www.s1000d.org/S1000D_7/xml_schema_flat/');
+      expect(issueNotes(r)[0]).toContain('built for S1000D Issue 7, the built-in default');
+      expect(
+        r.data._notes.some(
+          (n: string) => n.includes('"defaultIssue"') && n.includes('it is ignored'),
+        ),
+      ).toBe(true);
+    });
+
+    it('設定した版の XSD が無ければ、作るが、検証せず、書き込まない（#33 と同じ）', async () => {
+      useSpec(SPEC); // 自作の XSD は Issue 7 だけ
+      withConfig({ defaultIssue: '4.2' });
+      const dir = tmp();
+      const r = await call('build_data_module', {
+        draft: draft(),
+        allocation: allocation(),
+        csdbDirs: [dir, LAX],
+        write: true,
+      });
+      expect(r.data.xml).toContain('S1000D_4-2/');
+      expect(r.data.verification.schema.missingIssue).toEqual({ needed: '4.2', found: ['7'] });
+      expect(r.data.writeSkipped.reason).toBe('schema-issue-mismatch');
+      expect(readdirSync(dir)).toEqual([]);
+    });
+
+    it('設定した版に置けないものを下書きが含むときは、input-error に、版が設定から決まったことを添える', async () => {
+      useSpec(undefined);
+      withConfig({ defaultIssue: '4.2' });
+      const refused = draft({
+        controlAuthorities: [
+          { id: 'ca-1', type: 'cat01', source: 'TC', value: 'AD-1', text: 'Airworthiness' },
+        ],
+      });
+      const r = await call('build_data_module', { draft: refused, allocation: allocation() });
+      expect(r.data.error.code).toBe('input-error');
+      expect(r.data.error.detail).toContain('This was to be built for S1000D Issue 4.2');
+      expect(r.data.error.detail).toContain('"defaultIssue"');
+      // 引数で版を渡したときは、添えない（呼んだ側が版を知っている）
+      const given = await call('build_data_module', {
+        draft: refused,
+        allocation: allocation(),
+        issue: '4.2',
+      });
+      expect(given.data.error.code).toBe('input-error');
+      expect(given.data.error.detail).not.toContain('This was to be built');
+    });
+
+    it('create_comment と convert_manual も、issue を省くと設定の版で作る', async () => {
+      useSpec(undefined);
+      withConfig({ defaultIssue: '4.2' });
+      const comment = await call('create_comment', {
+        refs: [{ kind: 'dmRef', code: 'KENBAIKI-A-10-20-00-00A-040A-D' }],
+        commentType: 'q',
+        commentPriorityCode: 'cp01',
+        title: '用語の確認',
+        paragraphs: ['「予約」の定義を確認してほしい。'],
+        originator: {
+          enterpriseName: 'Kenbaiki Works',
+          address: { city: 'Tokyo', country: 'Japan' },
+        },
+        senderIdent: 'K0001',
+        modelIdentCode: 'KENBAIKI',
+        securityClassification: '01',
+        language: { languageIsoCode: 'ja', countryIsoCode: 'JP' },
+        brexDmRef: BREX_CODE,
+        issueDate: '2026-10-28',
+        yearOfDataIssue: 2026,
+      });
+      expect(comment.isError).toBe(false);
+      expect(comment.data.xml).toContain(
+        'http://www.s1000d.org/S1000D_4-2/xml_schema_flat/comment.xsd',
+      );
+      expect(issueNotes(comment)[0]).toContain('the default set by the user');
+      const converted = await call('convert_manual', {
+        manualPath: MANUAL,
+        allocation: allocation(),
+        securityClassification: '01',
+      });
+      expect(converted.isError).toBe(false);
+      const xmls: string[] = converted.data.dataModules
+        .filter((d: { xml?: string }) => d.xml)
+        .map((d: { xml: string }) => d.xml);
+      expect(xmls.length).toBeGreaterThan(0);
+      for (const x of xmls)
+        expect(x).toContain('http://www.s1000d.org/S1000D_4-2/xml_schema_flat/');
+      expect(issueNotes(converted)[0]).toContain('the default set by the user');
+    });
   });
 
   it('build_data_module: 文書の版と違う版の XSD しか無いときは、検証せず、書き込まない（#33）', async () => {

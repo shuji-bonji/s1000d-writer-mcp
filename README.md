@@ -62,6 +62,7 @@ A mistake in the draft or the numbering rules is returned not as `isError` but a
 |---|---|
 | `S1000D_SPEC_DIR` | The folder where you extracted the S1000D distribution you obtained. The XSDs (`xml_schema_flat/`) and the default BREX are searched under it |
 | `S1000D_CSDB_DIR` | The folder holding the project's data modules. Several can be given, separated by `:` (`;` on Windows). The BREX chain, reference targets and existing issues are searched here, and the first folder is the write destination |
+| `S1000D_DEFAULT_ISSUE` | The default S1000D issue for new objects (`build_data_module`, `convert_manual`, `create_comment`), written like `"4.2"` or `"4.1.A"`. It is used when the argument `issue` is omitted. Without it, new objects are built for Issue 7 |
 
 You can also give folders with the tool argument `csdbDirs` (the first one is the write destination). When the argument is given, only those folders are used; `S1000D_CSDB_DIR` and `csdbDirs` in the config file are not used (they are not added together). Folders that do not exist are skipped and listed in `_notes` of the response. The first folder may not exist yet; it is created with `write: true`.
 
@@ -72,9 +73,17 @@ When `S1000D_SPEC_DIR` / `S1000D_CSDB_DIR` are not set, the server reads the con
 ```json
 {
   "specDir": "/path/to/s1000d/issue-7",
-  "csdbDirs": ["/path/to/your/csdb"]
+  "csdbDirs": ["/path/to/your/csdb"],
+  "defaultIssue": "4.2"
 }
 ```
+
+`defaultIssue` is the default S1000D issue for new objects (optional; the environment variable is `S1000D_DEFAULT_ISSUE`). Write it as a string.
+
+- The issue is decided in this order: the tool argument `issue`, `S1000D_DEFAULT_ISSUE`, `defaultIssue` in the config file, the built-in default (Issue 7). `_notes` of the response says which issue was used and where it came from.
+- A value that is not an issue (`"Issue 4.2"`, the number `4.2`) is not used: the object is built for Issue 7, and `_notes` reports the setting as wrong.
+- When the distribution of the configured issue is not present, the XML is built but not validated and not written (`schema-issue-mismatch`).
+- The setting is not used when an existing data module is verified, edited, revised or released. A CSDB can hold objects of different issues, and an existing object is handled in its own issue. Nothing is rewritten to another issue.
 
 Environment variables take precedence when they are set. The config file is read again on every call.
 

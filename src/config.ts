@@ -31,6 +31,8 @@ export const ENV = {
   specDir: 'S1000D_SPEC_DIR',
   /** プロジェクトの CSDB（データモジュールが置かれたフォルダー）。区切り文字で複数指定できる。書き込み先は最初のフォルダー */
   csdbDirs: 'S1000D_CSDB_DIR',
+  /** 新しく作るとき（build_data_module・convert_manual・create_comment）の既定の S1000D の版。引数 issue を省いたときに使う */
+  defaultIssue: 'S1000D_DEFAULT_ISSUE',
 } as const;
 
 /**
