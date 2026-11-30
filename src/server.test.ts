@@ -997,6 +997,78 @@ describe('start_revision / marking / add_reason_for_update', () => {
     expect(readFileSync(file, 'utf8')).toBe(out);
   });
 
+  it('Issue 4.0 の 001 の版に理由を足すと、足したうえで knownViolations と VIOLATION の文を返す', async () => {
+    useSpec(SPEC);
+    const dir = csdb();
+    const started = await call('start_revision', {
+      path: join(dir, NAME),
+      csdbDirs: [dir],
+      issueType: 'changed',
+    });
+    expect(started.data.started).toBe(true);
+    expect(started.data.knownViolations).toBeUndefined();
+    // 同じ文書を、Issue 4.0 の文書として渡す（xsi:noNamespaceSchemaLocation だけを変える）
+    const issue40 = (started.data.xml as string).replace(/S1000D_7\//, 'S1000D_4-0/');
+    expect(issue40).not.toBe(started.data.xml);
+
+    const reason = await call('add_reason_for_update', {
+      xml: issue40,
+      csdbDirs: [dir],
+      reason: { text: '手順を見直した。', updateReasonType: 'urt02' },
+    });
+    expect(reason.data.added).toBe(true);
+    expect(reason.data.knownViolations).toEqual([
+      expect.objectContaining({ code: 'reason-for-update-on-issue-001', specIssue: '4.0' }),
+    ]);
+    expect(
+      (reason.data._notes as string[]).filter((n) => n.startsWith('VIOLATION of S1000D Issue 4.0')),
+    ).toHaveLength(1);
+
+    const edited = await call('edit_data_module', {
+      xml: issue40,
+      csdbDirs: [dir],
+      edits: [{ op: 'remove', at: `${MAIN}/proceduralStep[3]` }],
+      marking: { reason: { text: '手順を見直した。', updateReasonType: 'urt02' }, changeMark: '1' },
+    });
+    expect(edited.data.applied).toBe(true);
+    expect(edited.data.knownViolations?.[0].code).toBe('reason-for-update-on-issue-001');
+    expect((edited.data._notes as string[]).some((n) => n.startsWith('VIOLATION'))).toBe(true);
+
+    // Issue 7 の文書では、返さない
+    const issue7 = await call('add_reason_for_update', {
+      xml: started.data.xml,
+      csdbDirs: [dir],
+      reason: { text: '手順を見直した。', updateReasonType: 'urt02' },
+    });
+    expect(issue7.data.added).toBe(true);
+    expect(issue7.data.knownViolations).toBeUndefined();
+  });
+
+  it('Issue 4.x の status の版には、変更の印を付けない', async () => {
+    useSpec(SPEC);
+    const dir = csdb();
+    const started = await call('start_revision', {
+      path: join(dir, NAME),
+      csdbDirs: [dir],
+      issueType: 'status',
+    });
+    const args = (xml: string) => ({
+      xml,
+      csdbDirs: [dir],
+      edits: [{ op: 'remove', at: `${MAIN}/proceduralStep[3]` }],
+      marking: { reason: { text: '手順を見直した。', updateReasonType: 'urt02' }, changeMark: '1' },
+    });
+    const issue7 = await call('edit_data_module', args(started.data.xml));
+    expect(issue7.data.applied).toBe(true);
+    const issue42 = await call(
+      'edit_data_module',
+      args((started.data.xml as string).replace(/S1000D_7\//, 'S1000D_4-2/')),
+    );
+    expect(issue42.data.applied).toBe(false);
+    expect(issue42.data.refusals[0].reason).toBe('issue-type-not-markable');
+    expect(issue42.data.refusals[0].message).toContain('Issue 4.2');
+  });
+
   it('release_issue は、理由の無い revised の版を断り、理由を足すと発行できる', async () => {
     useSpec(SPEC);
     const dir = csdb();

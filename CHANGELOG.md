@@ -1,5 +1,23 @@
 # Changelog
 
+## 未リリース
+
+依存の `@shuji-bonji/s1000d-core` を `^0.23.0` に上げました。
+
+### 追加
+
+- **応答の `knownViolations[]`。** 断らずに行った操作の結果が、文書の S1000D の版の決まりに違反すると分かっているときに返します（[shuji-bonji/s1000d-stack#31](https://github.com/shuji-bonji/s1000d-stack/issues/31)）。`edit_data_module`・`add_reason_for_update`・`start_revision`・`release_issue` が返します。同じ内容の文が `_notes` にも入り、文の先頭は `VIOLATION` です。
+  - いま返すのは 1 種類です。Issue 4.0 系は、発行番号が `001` のデータモジュールに更新の理由（`reasonForUpdate`）を置くことを、作業中の版でも認めていません。`001-00` を直した `001-01` に変更の印を付けるには理由が要るので、サーバーは断らずに足し、違反であることを返します。Issue 4.1 では、`reasonForUpdate` を持つ `000-NN` を `001-00` として発行したときに返します。
+
+### 変更
+
+- **`edit_data_module` の `marking` は、Issue 4.0〜4.2 の文書で、`issueType` が `status`・`rinstate-status` の版を `issue-type-not-markable` で断ります**（[shuji-bonji/s1000d-stack#30](https://github.com/shuji-bonji/s1000d-stack/issues/30)）。Issue 4.0〜4.2 の既定 BREX では、変更の印を持てるのは `changed`・`rinstate-changed` だけです。Issue 7 の文書の動きは変わりません。
+- CSDB に同じ DMC の版が複数あるとき、発行番号を数の順で比べて、いちばん新しい版を選びます（`999` と `1000` の順。[shuji-bonji/s1000d-stack#32](https://github.com/shuji-bonji/s1000d-stack/issues/32)）。core の修正によるものです。
+
+### テスト
+
+- 自作の CSDB のテストを 2 件足しました。
+
 ## 0.12.0 (2026-11-29)
 
 作業中の版を発行するツールを足しました（[shuji-bonji/s1000d-stack#29](https://github.com/shuji-bonji/s1000d-stack/issues/29)。hub の DECISIONS の D-44）。依存の `@shuji-bonji/s1000d-core` を `^0.22.0` に上げました（`releaseIssue` と、`startRevision` の `qualityAssurance` が入った版です）。
