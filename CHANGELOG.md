@@ -2,14 +2,14 @@
 
 ## 0.14.0 (2026-11-30)
 
-文書の版と違う版の XSD しか無いときは、検証せず、書き込まないようにしました（[shuji-bonji/s1000d-stack#33](https://github.com/shuji-bonji/s1000d-stack/issues/33)）。依存の `@shuji-bonji/s1000d-core` を `^0.24.0` に上げました。
+文書の版と違う版の XSD しか無いときは、検証せず、書き込まないようにしました（[shuji-bonji/s1000d-stack#33](https://github.com/shuji-bonji/s1000d-stack/issues/33)）。依存の `@shuji-bonji/s1000d-core` を `^0.25.0` に上げました。
 
 > [!IMPORTANT]
 > 既存の結果が変わります。配布物を 1 つの版しか置いていない環境で、別の版の文書を組み立てたり編集したりすると、これまでは置いてある版の XSD で検証して書き込んでいましたが、検証せず、書き込みません。たとえば、Issue 7 の配布物だけを置いて `issue: "4.2"` で組み立てる場合です。文書の版の配布物を `S1000D_SPEC_DIR` の下に置くと、検証して書き込みます。XSD が 1 つも無い環境（`no-schema-dir`）は、これまでどおり未検証として書き込みます。
 
 ### 変更
 
-- **文書の版と同じ版の XSD だけで検証します**（s1000d-core 0.24.0）。別の版の XSD しか無いときは、`verification.schema.state` が `schema-not-found` になり、`verification.schema.missingIssue`（例: `{ "needed": "4.2", "found": ["7"] }`）が足りない版を返します。
+- **文書の版と同じ版の XSD だけで検証します**（s1000d-core 0.25.0）。別の版の XSD しか無いときは、`verification.schema.state` が `schema-not-found` になり、`verification.schema.missingIssue`（例: `{ "needed": "4.2", "found": ["7"] }`）が足りない版を返します。
 - **そのとき、`write: true` でも書き込みません。** `writeSkipped.reason` は `schema-issue-mismatch` です。`build_data_module`・`convert_manual`・`apply_fixes`・`edit_data_module`・`start_revision`・`add_reason_for_update`・`release_issue`・`create_comment`・`apply_segments` のすべてに当てはまります。`allowInvalid: true` でも書きません。XML は、これまでどおり応答に返ります。
 - `convert_manual` は、データモジュールを上の理由で書かなかったとき、原本（ICN）もコピーしません（`assets[].copySkipped.reason` が `schema-issue-mismatch`）。
 
