@@ -28,6 +28,7 @@ S1000D® のデータモジュールを、LLM が XML を書かずに作るた�
 - **既定では何も書きません。** `write: true` を渡したときだけ、`csdbDirs` の最初のフォルダー（無ければ `S1000D_CSDB_DIR` の最初）に `DMC-….XML` を書きます。書き先が無ければ書かず、理由（`no-csdb-dir`）を返します。
 - 同じ名前のファイルがあるときは上書きしません（`write-conflict`）。`overwrite: true` を渡すと上書きします。
 - XSD に違反する XML は書きません（`schema-invalid`）。`allowInvalid: true` を渡すと書きます。`schema-not-found`（XSD が見つからない）は違反ではなく、未検証として書きます。
+- ただし、文書の版と違う版の XSD しか無いときは書きません（`schema-issue-mismatch`）。たとえば、Issue 7 の配布物だけを置いて、Issue 4.2 の文書を組み立てたり編集したりしたときです。`verification.schema.missingIssue`（例: `{ "needed": "4.2", "found": ["7"] }`）が足りない版を返し、`_notes` に、配布物を入手して `S1000D_SPEC_DIR` の下に置くまでの操作を書きます。`allowInvalid: true` でも書きません。XML は応答に返ります。
 - `convert_manual` は、`write: true` のとき原本の素材を ICN のファイル名でコピーします。
 
 ### 自動で直す範囲

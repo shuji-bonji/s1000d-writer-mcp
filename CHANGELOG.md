@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.14.0 (2026-11-30)
+
+文書の版と違う版の XSD しか無いときは、検証せず、書き込まないようにしました（[shuji-bonji/s1000d-stack#33](https://github.com/shuji-bonji/s1000d-stack/issues/33)）。依存の `@shuji-bonji/s1000d-core` を `^0.24.0` に上げました。
+
+> [!IMPORTANT]
+> 既存の結果が変わります。配布物を 1 つの版しか置いていない環境で、別の版の文書を組み立てたり編集したりすると、これまでは置いてある版の XSD で検証して書き込んでいましたが、検証せず、書き込みません。たとえば、Issue 7 の配布物だけを置いて `issue: "4.2"` で組み立てる場合です。文書の版の配布物を `S1000D_SPEC_DIR` の下に置くと、検証して書き込みます。XSD が 1 つも無い環境（`no-schema-dir`）は、これまでどおり未検証として書き込みます。
+
+### 変更
+
+- **文書の版と同じ版の XSD だけで検証します**（s1000d-core 0.24.0）。別の版の XSD しか無いときは、`verification.schema.state` が `schema-not-found` になり、`verification.schema.missingIssue`（例: `{ "needed": "4.2", "found": ["7"] }`）が足りない版を返します。
+- **そのとき、`write: true` でも書き込みません。** `writeSkipped.reason` は `schema-issue-mismatch` です。`build_data_module`・`convert_manual`・`apply_fixes`・`edit_data_module`・`start_revision`・`add_reason_for_update`・`release_issue`・`create_comment`・`apply_segments` のすべてに当てはまります。`allowInvalid: true` でも書きません。XML は、これまでどおり応答に返ります。
+- `convert_manual` は、データモジュールを上の理由で書かなかったとき、原本（ICN）もコピーしません（`assets[].copySkipped.reason` が `schema-issue-mismatch`）。
+
+### 追加
+
+- **足りない版の配布物を置くまでの操作を、`_notes` の先頭に書きます。** 入手先（[S1000D Downloads](https://users.s1000d.org/)）、展開する場所（`S1000D_SPEC_DIR` の下）、s1000d-verify-mcp の `list_schemas` での確かめ方です。
+- `verification.schema.issueNotCompared`（`document` / `schema` / `both`）。文書の版か XSD の版が読めず、比べられないまま検証したときに付き、`_notes` にも書きます。この場合は、これまでどおり検証して書き込みます。
+
+### 削除
+
+- 「別の版の XSD で検証した」ことを知らせる `_notes` の文（`issue: the XML was built for S1000D Issue …, but XSD validation used the Issue … schemas`）を無くしました。別の版の XSD では検証しなくなったためです。
+
+### テスト
+
+- 自作のテストを 4 件足し、1 件を書き換えました（`src/server.test.ts`）。
+
 ## 0.13.0 (2026-11-30)
 
 依存の `@shuji-bonji/s1000d-core` を `^0.23.0` に上げました。

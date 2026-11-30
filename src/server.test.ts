@@ -1044,6 +1044,55 @@ describe('start_revision / marking / add_reason_for_update', () => {
     expect(issue7.data.knownViolations).toBeUndefined();
   });
 
+  it('文書の版と違う版の XSD しか無いときは、版の操作の結果も書かない（start_revision・add_reason_for_update・release_issue。#33）', async () => {
+    useSpec(SPEC); // 自作の XSD は Issue 7 だけ
+    const dir = csdb();
+    // 発行済みの版を、Issue 4.0 の文書として置き直す（xsi:noNamespaceSchemaLocation だけを変える）
+    const released = join(dir, NAME);
+    writeFileSync(released, readFileSync(released, 'utf8').replace(/S1000D_7\//, 'S1000D_4-0/'));
+    const before = readdirSync(dir).sort();
+
+    // start_revision: 新しいファイルを書かない
+    const started = await call('start_revision', {
+      path: released,
+      csdbDirs: [dir],
+      issueType: 'changed',
+      write: true,
+      includeXml: true,
+    });
+    expect(started.data.started).toBe(true);
+    expect(started.data.verification.schema.missingIssue).toEqual({ needed: '4.0', found: ['7'] });
+    expect(started.data.writeSkipped.reason).toBe('schema-issue-mismatch');
+    expect(started.data._notes[0]).toContain('XSD validation was NOT run');
+    expect(readdirSync(dir).sort()).toEqual(before);
+
+    // 作業中の版を手で置き、path を指して理由を足す: ファイルを変えない
+    const inWork = join(dir, started.data.fileName);
+    writeFileSync(inWork, started.data.xml);
+    const reason = await call('add_reason_for_update', {
+      path: inWork,
+      csdbDirs: [dir],
+      reason: { text: '手順を見直した。', updateReasonType: 'urt02' },
+      write: true,
+      allowInvalid: true,
+    });
+    expect(reason.data.added).toBe(true);
+    expect(reason.data.writeSkipped.reason).toBe('schema-issue-mismatch');
+    expect(readFileSync(inWork, 'utf8')).toBe(started.data.xml);
+
+    // release_issue: 発行済みの版を書かない
+    const rel = await call('release_issue', {
+      path: inWork,
+      csdbDirs: [dir],
+      issueDate: '2026-11-30',
+      qualityAssurance: 'unverified',
+      write: true,
+    });
+    expect(rel.data.released).toBe(true);
+    expect(rel.data.writeSkipped.reason).toBe('schema-issue-mismatch');
+    expect(readdirSync(dir).sort()).toEqual([...before, started.data.fileName].sort());
+  });
+
   it('Issue 4.x の status の版には、変更の印を付けない', async () => {
     useSpec(SPEC);
     const dir = csdb();
@@ -1671,30 +1720,56 @@ describe('対象とする S1000D の版（issue）', () => {
     ).toBe(true);
   });
 
-  it('build_data_module: 別の版の XSD で検証されたときは、_notes でそう知らせる', async () => {
-    useSpec(SPEC);
+  it('build_data_module: 文書の版と違う版の XSD しか無いときは、検証せず、書き込まない（#33）', async () => {
+    useSpec(SPEC); // 自作の XSD は Issue 7 だけ
+    const dir = tmp();
+    const args = {
+      draft: draft(),
+      allocation: allocation(),
+      csdbDirs: [dir, LAX],
+      issue: '4.2',
+      write: true,
+    };
+    const r = await call('build_data_module', args);
+    expect(r.isError).toBe(false);
+    expect(r.data.verification.target.issue).toBe('4.2');
+    expect(r.data.verification.schema.state).toBe('schema-not-found');
+    expect(r.data.verification.schema.missingIssue).toEqual({ needed: '4.2', found: ['7'] });
+    // XML は返すが、書かない
+    expect(r.data.xml).toContain('S1000D_4-2/');
+    expect(r.data.written).toEqual([]);
+    expect(r.data.writeSkipped.reason).toBe('schema-issue-mismatch');
+    expect(readdirSync(dir)).toEqual([]);
+    // 足りない版と、配布物を置くまでの操作を _notes の先頭に書く
+    expect(r.data._notes[0]).toContain('XSD validation was NOT run');
+    expect(r.data._notes[0]).toContain('Issue 4.2');
+    expect(r.data._notes[0]).toContain('https://users.s1000d.org/');
+    expect(r.data._notes[0]).toContain('list_schemas');
+    // allowInvalid でも書かない
+    const forced = await call('build_data_module', { ...args, allowInvalid: true });
+    expect(forced.data.writeSkipped.reason).toBe('schema-issue-mismatch');
+    expect(readdirSync(dir)).toEqual([]);
+    // 版が合えば、この注記は付かず、書く
+    const plain = await call('build_data_module', { ...args, issue: undefined });
+    expect(plain.data.verification.schema).toMatchObject({ state: 'valid', issue: '7' });
+    expect(plain.data.verification.schema.missingIssue).toBeUndefined();
+    expect(plain.data._notes.some((n: string) => n.includes('NOT run'))).toBe(false);
+    expect(plain.data.written).toHaveLength(1);
+  });
+
+  it('XSD が 1 つも無い環境（no-schema-dir）では、これまでどおり書く（#33）', async () => {
+    useSpec(undefined);
+    const dir = tmp();
     const r = await call('build_data_module', {
       draft: draft(),
       allocation: allocation(),
-      csdbDirs: [LAX],
+      csdbDirs: [dir],
       issue: '4.2',
+      write: true,
     });
-    expect(r.isError).toBe(false);
-    expect(r.data.verification.schema.issue).toBe('7');
-    expect(
-      r.data._notes.some((n: string) =>
-        n.startsWith(
-          'issue: the XML was built for S1000D Issue 4.2, but XSD validation used the Issue 7 schemas',
-        ),
-      ),
-    ).toBe(true);
-    // 版を指定しなければ、この注記は付かない
-    const plain = await call('build_data_module', {
-      draft: draft(),
-      allocation: allocation(),
-      csdbDirs: [LAX],
-    });
-    expect(plain.data._notes.some((n: string) => n.startsWith('issue:'))).toBe(false);
+    expect(r.data.verification.schema.state).toBe('schema-not-found');
+    expect(r.data.verification.schema.missingIssue).toBeUndefined();
+    expect(r.data.written).toHaveLength(1);
   });
 
   it('版の書き方として読めない値は、path が /issue の input-error', async () => {
@@ -1755,6 +1830,35 @@ describe('対象とする S1000D の版（issue）', () => {
         n.startsWith('issue: every data module was built for S1000D Issue 4.2'),
       ),
     ).toBe(true);
+  });
+
+  it('convert_manual: 文書の版と違う版の XSD しか無いときは、どの行も書かず、注記を 1 回だけ入れる（#33）', async () => {
+    useSpec(SPEC);
+    const dir = tmp();
+    const r = await call('convert_manual', {
+      manualPath: MANUAL,
+      allocation: allocation(),
+      securityClassification: '01',
+      csdbDirs: [dir, LAX],
+      issue: '4.2',
+      write: true,
+    });
+    expect(r.isError).toBe(false);
+    const built = r.data.dataModules.filter((d: { fileName?: string }) => d.fileName);
+    expect(built.length).toBeGreaterThan(1);
+    for (const d of built) {
+      expect(d.verification.schema.missingIssue).toEqual({ needed: '4.2', found: ['7'] });
+      expect(d.writeSkipped.reason).toBe('schema-issue-mismatch');
+    }
+    expect(r.data.publicationModule.writeSkipped.reason).toBe('schema-issue-mismatch');
+    expect(r.data.summary.written).toBe(0);
+    // 原本（ICN）もコピーしない
+    expect(readdirSync(dir)).toEqual([]);
+    for (const a of r.data.assets.filter((x: { copySkipped?: unknown }) => x.copySkipped))
+      expect(a.copySkipped.reason).toBe('schema-issue-mismatch');
+    expect(
+      r.data._notes.filter((n: string) => n.includes('XSD validation was NOT run')),
+    ).toHaveLength(1);
   });
 });
 

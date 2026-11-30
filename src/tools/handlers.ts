@@ -19,6 +19,7 @@ import {
   extractSegments,
   formatCommentCode,
   isIssueString,
+  schemaIssueNotes,
   formatDmc,
   formatDmcFileName,
   formatPmc,
@@ -51,7 +52,7 @@ import {
   type VerificationStatus,
 } from '@shuji-bonji/s1000d-core';
 import { validateManual, type Manual } from '@shuji-bonji/experiential-manual-model';
-import { ENV, LIMITS } from '../config.js';
+import { LIMITS, specDir } from '../config.js';
 import { manualToDrafts, type ConvertedDraft } from '../convert/index.js';
 import {
   configNotes,
@@ -66,6 +67,7 @@ import {
   OverlayCsdbSource,
   makePipelineContext,
   summarizeFixes,
+  issueMismatchSkip,
   tryWriteText,
   verifyAndAutoFix,
   verifyWithFixes,
@@ -108,18 +110,6 @@ function issueArg(v: unknown): string | undefined {
       `issue must look like "7" or "4.2" (digits separated by "."), got ${JSON.stringify(v)}`,
     );
   return v;
-}
-/**
- * 版を指定して組み立てた XML が、別の版の XSD で検証されたときの注記。
- * `S1000D_SPEC_DIR` の下に xml_schema_flat/ が 1 つしか無いと、文書の版と違っていてもその XSD が使われる
- * （core の `locateXsd`）。そのまま valid と読むと、指定した版の XSD に通ったと誤解される
- */
-function issueNotes(requested: string | undefined, verification: VerificationStatus): string[] {
-  const used = verification.schema.issue;
-  if (requested === undefined || used === undefined || used === requested) return [];
-  return [
-    `issue: the XML was built for S1000D Issue ${requested}, but XSD validation used the Issue ${used} schemas (the only xml_schema_flat/ found under ${ENV.specDir}). verification.schema does not tell whether the XML is valid for Issue ${requested}; point ${ENV.specDir} at the Issue ${requested} distribution and verify again.`,
-  ];
 }
 function assetFormatsArg(v: unknown): Record<string, GraphicFormat> | undefined {
   return v && typeof v === 'object' ? (v as Record<string, GraphicFormat>) : undefined;
@@ -285,7 +275,6 @@ async function buildDataModuleTool(args: Args) {
     ...(outcome?.skipped ? { writeSkipped: outcome.skipped } : {}),
     _notes: [
       ...notes,
-      ...issueNotes(options.issue, loop.verification),
       ...brexNotes(loop.verification),
       ...fixNotes(loop.appliedFixes, summary),
       ...writeNotes(write, outcome),
@@ -467,7 +456,8 @@ async function convertManualTool(args: Args) {
     const loop = await verifyAndAutoFix(e.built.xml, pc, { path: e.built.fileName, maxRounds });
     const id = identityOf(loop.xml, e.built);
     const v: VerificationStatus = loop.verification;
-    if (issueMismatch.length === 0) issueMismatch = issueNotes(issue, v);
+    // 文書の版の XSD が無いときの注記（足りない版と、配布物を置くまでの操作）。同じ文を 1 回だけ入れる
+    if (issueMismatch.length === 0) issueMismatch = schemaIssueNotes(v.schema, specDir());
     totals.schema[v.schema.state] = (totals.schema[v.schema.state] ?? 0) + 1;
     totals.brex[v.brex.state] = (totals.brex[v.brex.state] ?? 0) + 1;
     totals.references[v.references.state] = (totals.references[v.references.state] ?? 0) + 1;
@@ -502,6 +492,16 @@ async function convertManualTool(args: Args) {
   // 4. 原本のコピー（write: true のときだけ。ICN のファイル名で）
   const assets = assetRows.map((a) => {
     if (!write || !a.fileName || !a.sourceExists || !source) return a;
+    // DM・PM を版の食い違いで書かなかったときは、原本もコピーしない（CSDB に ICN だけが残らないように）
+    if (issueMismatch.length > 0)
+      return {
+        ...a,
+        copySkipped: {
+          reason: 'schema-issue-mismatch',
+          detail:
+            'The data modules were not written because the schemas of their S1000D issue are missing; the original was not copied either.',
+        },
+      };
     const out = (() => {
       try {
         return {
@@ -658,6 +658,8 @@ async function applyFixesTool(args: Args) {
           detail: 'No selection was applied; nothing to write.',
         },
       };
+    } else if (issueMismatchSkip(after.result.status)) {
+      outcome = { skipped: issueMismatchSkip(after.result.status) };
     } else if (path) {
       if (after.result.status.schema.state === 'invalid' && args.allowInvalid !== true) {
         outcome = {
@@ -869,6 +871,8 @@ async function editDataModuleTool(args: Args) {
           detail: `${referrers.length} dmRef(s) in other CSDB objects point at an id that the edits remove (referencedFromOtherObjects[]); nothing was written. Change those references first.`,
         },
       };
+    } else if (issueMismatchSkip(after.result.status)) {
+      outcome = { skipped: issueMismatchSkip(after.result.status) };
     } else if (path) {
       if (after.result.status.schema.state === 'invalid' && args.allowInvalid !== true) {
         outcome = {
@@ -1197,6 +1201,8 @@ async function addReasonForUpdateTool(args: Args) {
           detail: `Adding the reason adds ${added.length} XSD error(s) that the document did not have (newSchemaErrors[]); nothing was written.`,
         },
       };
+    } else if (issueMismatchSkip(after.result.status)) {
+      outcome = { skipped: issueMismatchSkip(after.result.status) };
     } else if (path) {
       if (after.result.status.schema.state === 'invalid' && args.allowInvalid !== true) {
         outcome = {
@@ -1321,7 +1327,6 @@ async function createCommentTool(args: Args) {
     ...(outcome?.skipped ? { writeSkipped: outcome.skipped } : {}),
     _notes: [
       ...built.notes,
-      ...issueNotes(issue, v.result.status),
       'commentType, commentPriorityCode, responseType and issueType are written as given; their meaning is decided by the project and its BREX, not here.',
       ...fixNotes([], summary),
       ...writeNotes(write, outcome),
@@ -1505,7 +1510,10 @@ async function releaseIssueTool(args: Args) {
 
   let outcome: WriteOutcome | undefined;
   if (write) {
-    if (after.result.status.schema.state === 'invalid') {
+    if (issueMismatchSkip(after.result.status)) {
+      // 文書の版の XSD が無く、検証できていない結果は発行しない（D-45）
+      outcome = { skipped: issueMismatchSkip(after.result.status) };
+    } else if (after.result.status.schema.state === 'invalid') {
       // 発行では、XSD のエラーが 1 つでもある結果は書かない（allowInvalid は受け取らない。D-44 の RL-7）
       outcome = {
         skipped: {

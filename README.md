@@ -28,6 +28,7 @@ An MCP server that lets an LLM create S1000D® data modules without writing XML.
 - **Nothing is written by default.** Only with `write: true` does the server write `DMC-….XML` into the first folder of `csdbDirs` (or the first of `S1000D_CSDB_DIR`). With no destination it writes nothing and returns the reason (`no-csdb-dir`).
 - A file with the same name is not overwritten (`write-conflict`) unless `overwrite: true` is passed.
 - XML that violates the XSD is not written (`schema-invalid`) unless `allowInvalid: true` is passed. `schema-not-found` (no XSD available) is not a violation; the file is written as unverified.
+- One exception: nothing is written when only the XSD of another issue is present (`schema-issue-mismatch`) — for example, when only the Issue 7 distribution is installed and a document for Issue 4.2 is built or edited. `verification.schema.missingIssue` (for example `{ "needed": "4.2", "found": ["7"] }`) names the missing issue, and `_notes` gives the steps to get that distribution and put it under `S1000D_SPEC_DIR`. `allowInvalid: true` does not change this. The XML is still returned in the response.
 - With `write: true`, `convert_manual` also copies the original assets under their ICN file names.
 
 ### What is fixed automatically

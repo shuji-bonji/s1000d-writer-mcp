@@ -56,7 +56,7 @@ const productParam = {
 const writeParam = {
   type: 'boolean',
   description:
-    'Write the result into the CSDB (the first folder of csdbDirs / S1000D_CSDB_DIR). Default false: the XML is only returned. Nothing is written when the XML is not valid against the XSD unless allowInvalid is true.',
+    'Write the result into the CSDB (the first folder of csdbDirs / S1000D_CSDB_DIR). Default false: the XML is only returned. Nothing is written when the XML is not valid against the XSD unless allowInvalid is true. Nothing is written either when only the schemas of another S1000D issue are present, so that the XML could not be validated (writeSkipped.reason "schema-issue-mismatch"; allowInvalid does not change this).',
   default: false,
 } as const;
 const reasonParam = {

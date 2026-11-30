@@ -319,6 +319,8 @@ export class OverlayCsdbSource implements CsdbSource {
 export type WriteSkipReason =
   | 'no-csdb-dir'
   | 'schema-invalid'
+  /** 文書の版と違う版の XSD しか無く、XSD で検証できていない（shuji-bonji/s1000d-stack#33） */
+  | 'schema-issue-mismatch'
   | 'write-conflict'
   /** edit_data_module: 編集の前には無かった XSD のエラーが出た */
   | 'new-schema-errors'
@@ -331,8 +333,28 @@ export interface WriteOutcome {
 }
 
 /**
- * 1 つのファイルを書く。書かない理由（置き場所が無い、XSD に適合しない、同じ名前がある）は例外にせず返す。
- * `schema-not-found` と `not-run` は書く（XSD が無い環境を止めない。設計書「WritableCsdbSource」）
+ * 文書の版と違う版の XSD しか無いために検証できていないとき、書かない理由を返す。そうでなければ undefined。
+ * `allowInvalid` では書けない（XSD のエラーを承知で書くための引数で、検証していない結果を書くためのものではない）。
+ * 足りない版の配布物を置けば、検証して書ける
+ */
+export function issueMismatchSkip(
+  verification: VerificationStatus | undefined,
+): WriteOutcome['skipped'] | undefined {
+  const m =
+    verification?.schema.state === 'schema-not-found'
+      ? verification.schema.missingIssue
+      : undefined;
+  if (!m) return undefined;
+  return {
+    reason: 'schema-issue-mismatch',
+    detail: `The XML follows S1000D Issue ${m.needed}, but only Issue ${m.found.join(', ') || '(unknown)'} schemas were found, so it has not been validated against the XSD; nothing was written. allowInvalid does not change this. Add the Issue ${m.needed} distribution (see _notes) and run again.`,
+  };
+}
+
+/**
+ * 1 つのファイルを書く。書かない理由（置き場所が無い、文書の版の XSD が無い、XSD に適合しない、同じ名前がある）は例外にせず返す。
+ * `schema-not-found` と `not-run` は書く（XSD が無い環境を止めない。設計書「WritableCsdbSource」）。
+ * ただし、`schema-not-found` の理由が版の食い違い（`schema.missingIssue` がある）のときは書かない（D-45）
  */
 export function tryWriteText(
   source: DirectoryCsdbSource | undefined,
@@ -349,6 +371,8 @@ export function tryWriteText(
       },
     };
   }
+  const mismatch = issueMismatchSkip(options.verification);
+  if (mismatch) return { skipped: mismatch };
   if (options.verification?.schema.state === 'invalid' && !options.allowInvalid) {
     return {
       skipped: {

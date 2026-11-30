@@ -8,8 +8,10 @@ import {
   DraftInputError,
   SegmentsError,
   SkeletonMismatchError,
+  schemaIssueNotes,
+  type VerificationStatus,
 } from '@shuji-bonji/s1000d-core';
-import { ENV, PACKAGE_INFO, SERVER_INFO } from './config.js';
+import { ENV, PACKAGE_INFO, SERVER_INFO, specDir } from './config.js';
 import { tools } from './tools/definitions.js';
 import { toolHandlers } from './tools/handlers.js';
 
@@ -31,7 +33,7 @@ It does NOT do the following:
 - It does not rebuild an existing data module to edit it. edit_data_module inserts, removes or moves nodes in the original text (places are location.path values; a node to insert is a draft node, not XML) and leaves every other character as it was. Without marking it changes neither the issue information nor change markup (changeType, changeMark, reasonForUpdate): a released issue (inWork "00") is refused unless the user asked for allowReleasedIssue. Do not read a data module and build it again from a draft to change it; what the reader does not return would be lost.
 - It does not decide how a released data module is revised. To change a released issue by the S1000D rules: start_revision makes the in-work issue as a new file (issueType is the user's: changed / revised / status), then edit_data_module with marking adds change markup (marking.reason for the first edit of a reason, marking.reasonRefId for later edits of the same reason), and add_reason_for_update adds a reason that has no change markup (editorial change urt01, or an issue that is revised / status). The issueType, the text and type of a reason, and changeMark are never filled in: ask the user. Releasing the in-work issue (inWork "00", next issueNumber, issueDate, quality assurance) is not done here.
 - It does not skip verification. XML is verified before it is returned, and the response says how far (schema-not-found and not-run are NOT "valid"). Only fixes with confidence "exact" (one candidate with a definite value) are applied automatically, up to maxFixRounds times, and they are listed in appliedFixes.
-- It does not write to the CSDB unless write is true; then it writes into the FIRST folder of csdbDirs / ${ENV.csdbDirs}, never over an existing file unless overwrite is true, and not when the XML is invalid against the XSD unless allowInvalid is true. Without write the XML is only returned.
+- It does not write to the CSDB unless write is true; then it writes into the FIRST folder of csdbDirs / ${ENV.csdbDirs}, never over an existing file unless overwrite is true, and not when the XML is invalid against the XSD unless allowInvalid is true. It also does not write when the XML could not be validated because only the schemas of another S1000D issue are present (verification.schema is schema-not-found with missingIssue {needed, found}; writeSkipped.reason is "schema-issue-mismatch"); allowInvalid does not change this. In that case stop, tell the user which issue is missing, and follow the steps in _notes (download that distribution from S1000D Downloads, extract it under ${ENV.specDir}, confirm with list_schemas of s1000d-verify-mcp, run again). A missing XSD for any other reason (no distribution at all) does not stop writing. Without write the XML is only returned.
 - It does not decide S1000D conformance and does not interpret severity or enumerations (commentPriorityCode, commentType, issueType, securityClassification are written as given). Explaining BREX rules is s1000d-brex-mcp, verifying and suggesting fixes in detail is s1000d-verify-mcp, reading is s1000d-reader-mcp.
 - It does not translate and does not score translations. extract_segments hands out sentences with {n} placeholders and a skeletonHash; apply_segments puts the translated sentences back. Translating and scoring are yours (and other tools').
 - It does not make figures and has no STE (ASD-STE100) dictionary. Figures are ICN references to original files you name; the terminology list is the user's.
@@ -76,7 +78,21 @@ function responseText(body: unknown): string {
     body && typeof body === 'object' && !Array.isArray(body)
       ? (body as Record<string, unknown>)
       : { result: body };
-  return JSON.stringify({ ...obj, _server: SERVER_INFO }, null, 2);
+  return JSON.stringify({ ...withSchemaIssueNotes(obj), _server: SERVER_INFO }, null, 2);
+}
+
+/**
+ * 応答に `verification` があり、文書の版と XSD の版に食い違いがある（または比べられなかった）とき、
+ * `_notes` の先頭に注記を足す（shuji-bonji/s1000d-stack#33）。どのツールの応答も同じ文になるよう、ここで足す。
+ * 行ごとに検証状態を返す convert_manual は、ハンドラーの中で足している
+ */
+function withSchemaIssueNotes(obj: Record<string, unknown>): Record<string, unknown> {
+  const schema = (obj.verification as VerificationStatus | undefined)?.schema;
+  if (!schema || typeof schema !== 'object') return obj;
+  const notes = schemaIssueNotes(schema, specDir());
+  if (notes.length === 0) return obj;
+  const existing = Array.isArray(obj._notes) ? (obj._notes as unknown[]) : [];
+  return { ...obj, _notes: [...notes, ...existing] };
 }
 
 export function buildServer(): McpServer {
