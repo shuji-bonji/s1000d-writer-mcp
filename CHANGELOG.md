@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.16.0 (2026-12-01)
+
+既定 BREX を、文書の S1000D の版に合わせて扱います（[shuji-bonji/s1000d-stack#34](https://github.com/shuji-bonji/s1000d-stack/issues/34)）。依存の `@shuji-bonji/s1000d-core` を `^0.27.0` に上げました。
+
+> [!IMPORTANT]
+> 既存の結果が変わります。
+>
+> - 文書か、連鎖の中の BREX が、文書と違う S1000D の版の既定 BREX を `brexDmRef` で指しているとき、その既定 BREX には照合しません。`verification.brex.state` は、これまでの `passed`（または `violations`）ではなく `incomplete` になり、`verification.brex.missingIssue`（例: `{ "needed": "4.2", "found": ["7"] }`）が付きます。
+> - `verification.brex` に `defaultBrexReached` が増えます。連鎖が、自分自身を参照する自作の BREX で終わるときは `false` で、`state` は `passed` のままです。`_notes` に、既定 BREX の決まりには照合していないことを書きます。
+>
+> - **新しく作る文書の `brexDmRef` が変わることがあります。** S1000D の版の違う配布物を、`S1000D_SPEC_DIR` の下に並べて置いているときです。これまでは、作る版にかかわらず、先に見つかった既定 BREX を書いていました（Issue 4.0・4.1・4.2・7 を並べたフォルダーでは、Issue 7 の文書に Issue 4.0 の既定 BREX `S1000D-A-…`）。これからは、作る版の既定 BREX を書きます（Issue 7 の文書には `S1000D-J-…`）。配布物を 1 つの版だけ置いている環境では、変わりません。
+
+### 修正
+
+- **`build_data_module`・`convert_manual`・`create_comment` は、作る版の既定 BREX を `brexDmRef` に書きます**（s1000d-core 0.27.0）。`draft.brexDmRef`・`allocation.brexDmRef`（`create_comment` は `brexDmRef`）を渡したときは、これまでどおり、渡された BREX を書きます。
+- 作る版の既定 BREX が配布物に無いときは、別の版のものを代わりにしません。`build_data_module`・`convert_manual` は `brexDmRef` を省き（XSD の検証で落ちるので、書き込みません）、`_notes` に、見つかった別の版と、それを使わない理由を書きます。`create_comment` は `input-error` を返します。
+
+### 変更
+
+- 検証の結果の `_notes` に、違う版の既定 BREX に照合しなかったとき、連鎖が既定 BREX に届かなかったときの文を足します。
+- BREX の `incomplete` は、書き込みを止めません。書き込みの条件は、これまでどおり XSD の結果です。
+
+### テスト
+
+- `src/server.test.ts` の 1 件に、`defaultBrexReached` と注記の確認を足しました。
+
 ## 0.15.0 (2026-12-01)
 
 新しく作るときの既定の S1000D の Issue を、設定で決められるようにしました（[shuji-bonji/s1000d-stack#35](https://github.com/shuji-bonji/s1000d-stack/issues/35)、D-46）。英字の付いたパッチの版（`4.1.A`）を、元の版と区別して扱います（[shuji-bonji/s1000d-stack#36](https://github.com/shuji-bonji/s1000d-stack/issues/36)）。依存の `@shuji-bonji/s1000d-core` を `^0.26.0` に上げました。

@@ -230,7 +230,10 @@ describe('build_data_module', () => {
       state: 'passed',
       layers: 2,
       violationCount: 0,
+      // 連鎖は、自作の BREX で終わる。既定 BREX の層が無いことを、項目と注記で知らせる（#34）
+      defaultBrexReached: false,
     });
+    expect(r.data._notes.join(' ')).toContain('does not reach an S1000D default BREX');
     expect(r.data.verification.references.state).toBe('resolved');
     expect(r.data.appliedFixes).toEqual([]);
     expect(r.data.fixCount).toBe(0);

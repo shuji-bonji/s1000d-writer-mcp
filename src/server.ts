@@ -8,6 +8,7 @@ import {
   DraftInputError,
   SegmentsError,
   SkeletonMismatchError,
+  brexIssueNotes,
   schemaIssueNotes,
   type VerificationStatus,
 } from '@shuji-bonji/s1000d-core';
@@ -88,9 +89,17 @@ function responseText(body: unknown): string {
  * 行ごとに検証状態を返す convert_manual は、ハンドラーの中で足している
  */
 function withSchemaIssueNotes(obj: Record<string, unknown>): Record<string, unknown> {
-  const schema = (obj.verification as VerificationStatus | undefined)?.schema;
+  const verification = obj.verification as VerificationStatus | undefined;
+  const schema = verification?.schema;
   if (!schema || typeof schema !== 'object') return obj;
-  const notes = schemaIssueNotes(schema, specDir());
+  // 既定 BREX にかかわる注記（版の違う既定 BREX に照合しなかった、連鎖が既定 BREX に届かなかった。#34）も、ここで足す
+  const brex = verification?.brex;
+  const notes = [
+    ...schemaIssueNotes(schema, specDir()),
+    ...(brex && typeof brex === 'object' && Array.isArray(brex.unresolved)
+      ? brexIssueNotes(brex)
+      : []),
+  ];
   if (notes.length === 0) return obj;
   const existing = Array.isArray(obj._notes) ? (obj._notes as unknown[]) : [];
   return { ...obj, _notes: [...notes, ...existing] };
