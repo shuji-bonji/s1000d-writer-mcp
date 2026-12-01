@@ -49,8 +49,9 @@ import {
 /** 1 回の呼び出しの中で同じ BREX を 2 度読まないための解決器（検証と修正提案の両方で連鎖をたどるため） */
 function memoResolver(inner: BrexResolver): BrexResolver {
   const cache = new Map<string, Promise<BrexDocument | undefined>>();
-  return (ref) => {
-    const key = formatDmc(ref.dmCode);
+  const resolver: BrexResolver = (ref) => {
+    // brexDmRef が発行番号を指していれば、その版の BREX が返る。版も鍵に入れる（shuji-bonji/s1000d-stack#37）
+    const key = `${formatDmc(ref.dmCode)}_${ref.issueInfo ? `${ref.issueInfo.issueNumber}-${ref.issueInfo.inWork}` : ''}`;
     let hit = cache.get(key);
     if (!hit) {
       hit = Promise.resolve(inner(ref));
@@ -58,6 +59,9 @@ function memoResolver(inner: BrexResolver): BrexResolver {
     }
     return hit;
   };
+  // 「もっと新しい版がある」を知らせるのに使う。包んだ解決器が持っていれば、そのまま渡す
+  if (inner.availableIssues) resolver.availableIssues = inner.availableIssues;
+  return resolver;
 }
 
 export interface PipelineContext {
