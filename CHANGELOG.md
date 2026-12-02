@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.0 (2026-12-03)
+
+依存の `@shuji-bonji/s1000d-core` を `^0.29.0` に上げました（[shuji-bonji/s1000d-stack#39](https://github.com/shuji-bonji/s1000d-stack/issues/39)、D-50）。コードの変更は、依存の更新だけです。
+
+core 0.29.0 は、DML・DDN・データ更新ファイル（UPF）・ICN メタデータファイル（IMF）・SCORM コンテンツパッケージの状態部の `brexDmRef` も読んで、BREX に照合します。s1000d-writer-mcp が書き出すのはデータモジュール・パブリケーションモジュール・コメントで、これらの `verification.brex` の結果は変わりません。
+
+- `verification.brex` に `noBrexDmRef` が増えます。`brex.state` が `not-run` で、文書に `brexDmRef` が無かったときだけ付きます（`optional`・`not-in-schema`・`missing`）。
+
 ## 0.17.0 (2026-12-02)
 
 `brexDmRef` に発行番号（`issueInfo`）が書かれているとき、その発行番号の BREX で照合します（[shuji-bonji/s1000d-stack#37](https://github.com/shuji-bonji/s1000d-stack/issues/37)、D-48）。発行番号は、S1000D の版（Issue）ではなく、BREX のデータモジュール自身の版です。依存の `@shuji-bonji/s1000d-core` を `^0.28.0` に上げました。
