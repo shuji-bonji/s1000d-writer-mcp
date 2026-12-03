@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.0 (2026-12-04)
+
+依存の `@shuji-bonji/s1000d-core` を `^0.30.0` に上げました（[shuji-bonji/s1000d-stack#41](https://github.com/shuji-bonji/s1000d-stack/issues/41)、D-51）。コードの変更は、依存の更新だけです。
+
+core 0.30.0 は、照合と検証の結果の `target` に、DML・DDN・データ更新ファイル（UPF）・ICN メタデータファイル（IMF）・SCORM コンテンツパッケージの識別を入れます。s1000d-writer-mcp が書き出すのはデータモジュール・パブリケーションモジュール・コメントで、これらの `verification.target` は変わりません。
+
 ## 0.18.0 (2026-12-03)
 
 依存の `@shuji-bonji/s1000d-core` を `^0.29.0` に上げました（[shuji-bonji/s1000d-stack#39](https://github.com/shuji-bonji/s1000d-stack/issues/39)、D-50）。コードの変更は、依存の更新だけです。
