@@ -63,6 +63,8 @@ A mistake in the draft or the numbering rules is returned not as `isError` but a
 | `S1000D_SPEC_DIR` | The folder where you extracted the S1000D distribution you obtained. The XSDs (`xml_schema_flat/`) and the default BREX are searched under it |
 | `S1000D_CSDB_DIR` | The folder holding the project's data modules. Several can be given, separated by `:` (`;` on Windows). The BREX chain, reference targets and existing issues are searched here, and the first folder is the write destination |
 | `S1000D_DEFAULT_ISSUE` | The default S1000D issue for new objects (`build_data_module`, `convert_manual`, `create_comment`), written like `"4.2"` or `"4.1.A"`. It is used when the argument `issue` is omitted. Without it, new objects are built for Issue 7 |
+| `S1000D_ALLOWED_DIRS` | Folders that paths given in tool arguments (`path`, `csdbDirs` and so on) may read and write. Several folders can be given, separated by `:` (`;` on Windows). When set, a path whose real location (symbolic links resolved) is not inside one of them is neither read nor written, and the tool returns `outside-allowed-dirs`. When not set, paths are not restricted (a line on standard error says so at startup). It can also be set with `allowedDirs` in the config file. `S1000D_CSDB_DIR` and `S1000D_SPEC_DIR` written in the environment or the config file are not checked |
+| `S1000D_HTTP_TOKEN` | The token required when started with `--http` (at least 16 characters). When set, requests to the MCP endpoint must carry `Authorization: Bearer <token>`. It is required when `--host` is not a loopback address |
 
 You can also give folders with the tool argument `csdbDirs` (the first one is the write destination). When the argument is given, only those folders are used; `S1000D_CSDB_DIR` and `csdbDirs` in the config file are not used (they are not added together). Folders that do not exist are skipped and listed in `_notes` of the response. The first folder may not exist yet; it is created with `write: true`.
 
@@ -122,6 +124,8 @@ npx -y @shuji-bonji/s1000d-writer-mcp --http --port 3102 --path /writer
 | `--allowed-origin` | (see below) | Host names allowed in the `Origin` header |
 
 When `--host` is a loopback address, `Host` and `Origin` are limited to localhost names (DNS rebinding protection). When bound to any other address they are not checked, so put the server behind the product's reverse proxy or authentication. Because this server can write files, do not expose it without authentication.
+
+When `--host` is not a loopback address (for example `0.0.0.0`), the environment variable `S1000D_HTTP_TOKEN` is required; without it the server does not start. When the token is set, requests to `/mcp` must carry `Authorization: Bearer <token>` whatever the address, and get 401 otherwise (`/healthz` answers without authentication, with the name and version only).
 
 ## How it works
 

@@ -6,6 +6,8 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import {
+  assertPathAllowed,
+  resolveAllowedDirs,
   CommentInputError,
   CsdbIndex,
   DraftInputError,
@@ -326,15 +328,25 @@ interface ConvertedEntry {
   error?: { code: 'input-error'; path: string; detail: string };
 }
 
+/** JSON.parse の誤りの文から、引用された入力（`"…"...`・`"…"`）を取り除く */
+export function redactJsonParseMessage(message: string): string {
+  return message.replace(/,?\s*"(?:[^"\\]|\\.)*"(?:\.\.\.)?(?= is not valid JSON)/, '');
+}
+
 function loadManual(args: Args): { manual: unknown; baseDir?: string } {
   if (args.manual && typeof args.manual === 'object') return { manual: args.manual };
   const p = str(args.manualPath);
   if (!p) throw new Error('Either "manual" or "manualPath" is required');
+  assertPathAllowed(p, 'manualPath');
   if (!existsSync(p)) throw new Error(`File not found: ${p}`);
   try {
     return { manual: JSON.parse(readFileSync(p, 'utf8')), baseDir: dirname(resolve(p)) };
   } catch (e) {
-    throw new Error(`${p} is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
+    // JSON.parse の誤りの文は入力の先頭を引用する（`"…"... is not valid JSON`）。JSON でないファイルを渡されたときに
+    // 中身が応答に出ないよう、引用を取り除く
+    throw new Error(
+      `${p} is not valid JSON: ${e instanceof Error ? redactJsonParseMessage(e.message) : String(e)}`,
+    );
   }
 }
 
@@ -427,11 +439,17 @@ async function convertManualTool(args: Args) {
   // 2. 素材（原本の場所と ICN）
   const ledger = alloc.ledger ?? {};
   const base = str(args.assetBaseDir) ?? baseDir;
+  // 素材の原本は CSDB へ複写される。許可したフォルダー（S1000D_ALLOWED_DIRS）を決めたときは、assetBaseDir と各原本の
+  // パスをその中に限る（外の原本は、有無を確かめずに断る）
+  const allowed = resolveAllowedDirs();
+  if (str(args.assetBaseDir)) assertPathAllowed(str(args.assetBaseDir)!, 'assetBaseDir', allowed);
   const assetRows = conv.assets.map((a) => {
     const icn = ledger[a.assetId];
     const p = a.sourcePath;
     const resolved =
       p === undefined ? undefined : isAbsolute(p) ? p : base ? resolve(base, p) : undefined;
+    if (resolved !== undefined)
+      assertPathAllowed(resolved, `manual/assets/${a.assetId}/source/path`, allowed);
     const exists = resolved !== undefined && existsSync(resolved) && statSync(resolved).isFile();
     return {
       assetId: a.assetId,

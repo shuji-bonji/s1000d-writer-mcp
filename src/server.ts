@@ -3,6 +3,7 @@
  */
 import { McpServer, fromJsonSchema } from '@modelcontextprotocol/server';
 import {
+  OutsideAllowedDirsError,
   CommentInputError,
   CsdbWriteConflictError,
   DraftInputError,
@@ -43,7 +44,7 @@ It does NOT do the following:
 
 The server keeps no state. The numbering ledger (sourceId → DMC, assetId → ICN) comes in with allocation.ledger and goes out in the response: pass it back so the same sourceId always gets the same DMC. The info codes (allocation.rules.infoCodeByKind) have no default; ask the user, because their meaning is the project's decision.
 
-A draft the server cannot build comes back as {"error": {"code": "input-error", "path": "/body[2]/children[1]", "detail": "..."}} (not as a tool failure): fix that spot and call again. Other expected stops are "skeleton-mismatch" (the data module changed since extract_segments) and "write-conflict".
+A draft the server cannot build comes back as {"error": {"code": "input-error", "path": "/body[2]/children[1]", "detail": "..."}} (not as a tool failure): fix that spot and call again. Code "outside-allowed-dirs" means a path argument is outside the folders the user allowed (S1000D_ALLOWED_DIRS, or "allowedDirs" in the config file; listed in allowedDirs): nothing was read or written. Use a path inside one of them; do not look for another path to get around it, and tell the user if the file they want is outside. Other expected stops are "skeleton-mismatch" (the data module changed since extract_segments) and "write-conflict".
 
 Costs: convert_manual builds and verifies every data module (about 0.1 s each with BREX); use topics to convert a part. Use includeXml: false to keep responses small.
 
@@ -64,6 +65,16 @@ function expectedError(error: unknown): Record<string, unknown> | undefined {
   }
   if (error instanceof SegmentsError) {
     return { code: error.code, detail: error.message };
+  }
+  // ツールの引数のパスが、許可したフォルダー（S1000D_ALLOWED_DIRS）の外。読み書きする前に断っている
+  if (error instanceof OutsideAllowedDirsError) {
+    return {
+      code: 'outside-allowed-dirs',
+      path: `/${error.argument}`,
+      detail: error.message,
+      reason: error.reason,
+      allowedDirs: error.allowedDirs,
+    };
   }
   if (error instanceof CsdbWriteConflictError) {
     return { code: error.code, path: error.path, detail: error.message };
