@@ -5,8 +5,7 @@
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import {
-  assertPathAllowed,
-  resolveAllowedDirs,
+  resolveReadPath,
   CsdbIndex,
   DirectoryCsdbSource,
   createDirectoryBrexResolver,
@@ -24,35 +23,28 @@ import {
   stackConfigWarnings,
 } from '../config.js';
 
-export interface ContextOptions {
-  /** ツール引数で追加されたフォルダー */
-  extraDirs?: string[];
-}
+/**
+ * 0.32.0 系の core に合わせ、ツール引数の `csdbDirs`（extraDirs）は廃止した。CSDB は起動時の設定
+ * （S1000D_CSDB_DIR・設定ファイルの csdbDirs）だけで決める。関数の形は呼び出し側を変えないために残す
+ */
+export type ContextOptions = Record<string, never>;
 
 function existingDirs(dirs: string[]): string[] {
   return [...new Set(dirs.filter((d) => existsSync(d) && statSync(d).isDirectory()))];
 }
 
-/**
- * 指定されたフォルダーの並び。ツール引数の `csdbDirs` を渡したときはそれだけを使い、
- * 設定（S1000D_CSDB_DIR・設定ファイルの csdbDirs）は使わない。渡さないときは設定を使う
- */
-function requestedCsdbDirs(options: ContextOptions): string[] {
-  if (options.extraDirs !== undefined && options.extraDirs.length > 0) {
-    // ツールの引数で渡したフォルダーは、許可したフォルダー（S1000D_ALLOWED_DIRS）の中に限る。設定の CSDB は確かめない
-    const allowed = resolveAllowedDirs();
-    options.extraDirs.forEach((d, i) => assertPathAllowed(d, `csdbDirs/${i}`, allowed));
-    return options.extraDirs;
-  }
+/** CSDB として指定されたフォルダーの並び（S1000D_CSDB_DIR・設定ファイルの csdbDirs） */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- 呼び出し側の形を変えないため
+function requestedCsdbDirs(_options: ContextOptions): string[] {
   return csdbDirs();
 }
 
-/** CSDB として探すフォルダー（ツール引数の csdbDirs があればそれだけ。無ければ S1000D_CSDB_DIR・設定ファイル）。存在するものだけ */
+/** CSDB として探すフォルダー（S1000D_CSDB_DIR・設定ファイル）。存在するものだけ */
 export function csdbSearchDirs(options: ContextOptions = {}): string[] {
   return existingDirs(requestedCsdbDirs(options));
 }
 
-/** 書き込み先のフォルダー（`csdbDirs` の最初のフォルダー。渡さないときは S1000D_CSDB_DIR の最初）。まだ存在しなくてもよい */
+/** 書き込み先のフォルダー（設定の CSDB の最初のフォルダー）。まだ存在しなくてもよい */
 export function writeDir(options: ContextOptions = {}): string | undefined {
   return requestedCsdbDirs(options)[0];
 }
@@ -62,10 +54,7 @@ export function missingCsdbDirsNotes(options: ContextOptions = {}): string[] {
   const requested = [...new Set(requestedCsdbDirs(options))];
   const missing = requested.filter((d) => !(existsSync(d) && statSync(d).isDirectory()));
   if (missing.length === 0) return [];
-  const from =
-    options.extraDirs !== undefined && options.extraDirs.length > 0
-      ? 'the csdbDirs argument'
-      : `${ENV.csdbDirs} / the config file`;
+  const from = `${ENV.csdbDirs} / the config file`;
   const notes: string[] = [];
   const [first, ...rest] = missing;
   if (first === requested[0]) {
@@ -153,24 +142,48 @@ export function configNotes(options: ContextOptions = {}): string[] {
   }
   if (csdbSearchDirs(options).length === 0) {
     notes.push(
-      `No CSDB folders: set ${ENV.csdbDirs}, add "csdbDirs" to ${stackConfig().configPath}, or pass "csdbDirs". References cannot be resolved, BREX in the CSDB cannot be found, and nothing can be written.`,
+      `No CSDB folders: set ${ENV.csdbDirs}, or add "csdbDirs" to ${stackConfig().configPath} (tell the user; there is no argument for it). References cannot be resolved, BREX in the CSDB cannot be found, and nothing can be written.`,
     );
   }
   return notes;
 }
 
-export function loadXml(input: { path?: string; xml?: string }, maxBytes: number): string {
-  // path は、許可したフォルダー（S1000D_ALLOWED_DIRS）の外なら、有無も確かめずに断る。xml と一緒に渡されたときも
-  // 確かめる（writer は path へ書き戻すため）
-  if (input.path !== undefined && input.path.trim() !== '') assertPathAllowed(input.path, 'path');
+/** 引数のパスを、入力の置き場所（S1000D_INPUT_DIRS）か CSDB の中の絶対パスに解く。外・未設定なら LocationError */
+export function resolvePathArg(path: string, pathArg = 'path'): string {
+  return resolveReadPath(path.trim(), pathArg);
+}
+
+/**
+ * データモジュールの入力（パスか XML 文字列）を XML 文字列にする。`pathArg` は誤りのときに返す引数の名前。
+ * `path` は解いた絶対パス（相対パスで渡されたときも）。書き戻す前に、CSDB の中か（isInCsdb）を確かめること
+ */
+export function loadXmlWithPath(
+  input: { path?: string; xml?: string },
+  maxBytes: number,
+  pathArg = 'path',
+): { xml: string; path?: string } {
+  // path は、設定した場所の外なら、有無も確かめずに断る。xml と一緒に渡されたときも確かめる（path へ書き戻すため）
+  const path =
+    input.path !== undefined && input.path.trim() !== ''
+      ? resolvePathArg(input.path, pathArg)
+      : undefined;
   if (input.xml !== undefined && input.xml.trim() !== '') {
     if (Buffer.byteLength(input.xml, 'utf8') > maxBytes)
       throw new Error(`Inline XML exceeds ${maxBytes} bytes`);
-    return input.xml;
+    return { xml: input.xml, path };
   }
-  if (input.path !== undefined && input.path.trim() !== '') {
-    if (!existsSync(input.path)) throw new Error(`File not found: ${input.path}`);
-    return readFileSync(input.path, 'utf8');
+  if (path !== undefined) {
+    if (!existsSync(path)) throw new Error(`File not found: ${input.path}`);
+    return { xml: readFileSync(path, 'utf8'), path };
   }
-  throw new Error('Either "path" or "xml" is required');
+  throw new Error(`Either "${pathArg}" or "xml" is required`);
+}
+
+/** `loadXmlWithPath` の XML だけ */
+export function loadXml(
+  input: { path?: string; xml?: string },
+  maxBytes: number,
+  pathArg = 'path',
+): string {
+  return loadXmlWithPath(input, maxBytes, pathArg).xml;
 }

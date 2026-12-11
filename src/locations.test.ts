@@ -1,12 +1,15 @@
 /**
- * 許可したフォルダー（S1000D_ALLOWED_DIRS）と、誤りの文にファイルの中身を入れないことを確かめる。
- * 一時フォルダーに「許可した場所」（A）と「外」（OUT）を作り、環境変数を切り替えてツールを呼ぶ。
+ * 起動時に設定した場所（S1000D_CSDB_DIR・S1000D_INPUT_DIRS）と、誤りの文にファイルの中身を入れないことを確かめる。
+ * 一時フォルダーに CSDB（C）・入力の置き場所（A）・外（OUT）を作り、環境変数を切り替えてツールを呼ぶ。
  */
 import {
   copyFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -23,6 +26,7 @@ const fixtures = join(dirname(fileURLToPath(import.meta.url)), '..', 'tests', 'f
 let client: Client;
 let root: string;
 let A: string;
+let C: string;
 let OUT: string;
 
 async function call(name: string, args: Record<string, unknown>) {
@@ -43,19 +47,23 @@ const SECRET = 'PROBE_SECRET_7f3a';
 beforeAll(async () => {
   delete process.env.S1000D_SPEC_DIR;
   delete process.env.S1000D_CSDB_DIR;
+  delete process.env.S1000D_INPUT_DIRS;
   delete process.env.S1000D_ALLOWED_DIRS;
   process.env.S1000D_CONFIG = join(tmpdir(), 's1000d-no-config.json');
-  root = mkdtempSync(join(tmpdir(), 's1000d-allowed-'));
+  root = realpathSync(mkdtempSync(join(tmpdir(), 's1000d-locations-')));
   A = mkdtempSync(join(root, 'a-'));
+  C = mkdtempSync(join(root, 'csdb-'));
   OUT = mkdtempSync(join(root, 'out-'));
   writeFileSync(join(OUT, 'secret.txt'), `${SECRET}=value <x attr\n& ${SECRET}_TAIL\n`);
   const server = buildServer();
   const [ct, st] = InMemoryTransport.createLinkedPair();
   await server.connect(st);
-  client = new Client({ name: 'allowed-dirs-test', version: '0.0.0' });
+  client = new Client({ name: 'locations-test', version: '0.0.0' });
   await client.connect(ct);
 });
 afterEach(() => {
+  delete process.env.S1000D_CSDB_DIR;
+  delete process.env.S1000D_INPUT_DIRS;
   delete process.env.S1000D_ALLOWED_DIRS;
 });
 afterAll(async () => {
@@ -63,19 +71,23 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-/** 許可した場所を A にする */
-const restrict = () => {
-  process.env.S1000D_ALLOWED_DIRS = A;
+/** CSDB を C、入力の置き場所を A にする */
+const configure = () => {
+  process.env.S1000D_CSDB_DIR = C;
+  process.env.S1000D_INPUT_DIRS = A;
 };
 
-/** 外のパスを断った応答の形 */
-function expectRefused(r: Awaited<ReturnType<typeof call>>, argument: string, given: string) {
+/** 場所の検査で断った応答の形 */
+function expectRefused(
+  r: Awaited<ReturnType<typeof call>>,
+  code: string,
+  argument: string,
+  given?: string,
+) {
   expect(r.isError).toBe(false);
-  expect(r.data.error.code).toBe('outside-allowed-dirs');
-  expect(r.data.error.reason).toBe('OUTSIDE_ALLOWED_DIRS');
+  expect(r.data.error.code).toBe(code);
   expect(r.data.error.path).toBe(`/${argument}`);
-  expect(r.data.error.detail).toContain(given);
-  expect(r.data.error.allowedDirs).toHaveLength(1);
+  if (given !== undefined) expect(r.data.error.detail).toContain(given);
   expect(r.text).not.toContain(SECRET);
 }
 
@@ -85,8 +97,6 @@ const copyDm = (name: string, dir: string, from = join(fixtures, name)) => {
   copyFileSync(from, p);
   return p;
 };
-void existsSync;
-void readFileSync;
 
 const DM = 'DMC-KENBAIKI-A-10-20-00-00A-040A-D_002-01_JA-JP.XML';
 const DM_FROM = join(fixtures, 'csdb', DM);
@@ -108,7 +118,7 @@ const allocation = () => ({
   icn: { cageCode: 'K0001', next: 1 },
 });
 
-/** 素材の 1 つ目の原本を、外の secret.txt の絶対パスにしたマニュアル（他の素材は A に置く） */
+/** 素材の 1 つ目の原本を、外の secret.txt の絶対パスにしたマニュアル（A に置く） */
 function manualWithOutsideAsset(): string {
   const m = JSON.parse(readFileSync(MANUAL, 'utf8')) as {
     assets: { source: { path: string } }[];
@@ -119,96 +129,134 @@ function manualWithOutsideAsset(): string {
   return p;
 }
 
-describe('S1000D_ALLOWED_DIRS（writer）', () => {
-  it('外の path を断る（xml と一緒に渡して書き戻させる場合も）', async () => {
-    restrict();
+const base = () => ({
+  allocation: allocation(),
+  securityClassification: '01',
+  responsiblePartnerCompany: 'K0001',
+});
+const reason = { text: 'test', updateReasonType: 'urt01' };
+
+describe('起動時に設定した場所（writer）', () => {
+  it('何も設定しないときは、path・manualPath を locations-not-set で断る', async () => {
     const p = copyDm(DM, OUT, DM_FROM);
-    expectRefused(await call('extract_segments', { path: p }), 'path', p);
+    expectRefused(await call('extract_segments', { path: p }), 'locations-not-set', 'path');
+    expectRefused(
+      await call('convert_manual', { ...base(), manualPath: MANUAL }),
+      'locations-not-set',
+      'manualPath',
+    );
+  });
+
+  it('外の path を断る（xml と一緒に渡して書き戻させる場合も）', async () => {
+    configure();
+    const p = copyDm(DM, OUT, DM_FROM);
+    expectRefused(await call('extract_segments', { path: p }), 'outside-locations', 'path', p);
     const before = readFileSync(p, 'utf8');
     expectRefused(
-      await call('add_reason_for_update', {
-        path: p,
-        xml: before,
-        reason: { text: 'test', updateReasonType: 'urt01' },
-        write: true,
-      }),
+      await call('add_reason_for_update', { path: p, xml: before, reason, write: true }),
+      'outside-locations',
       'path',
       p,
     );
     expect(readFileSync(p, 'utf8')).toBe(before);
   });
 
-  it('外の csdbDirs（書き先）を断り、フォルダーを作らない', async () => {
-    restrict();
+  it('入力の置き場所の path は読むが書き戻さない（read-only-location、XML を返す）', async () => {
+    configure();
+    mkdirSync(join(A, 'dm'), { recursive: true });
+    const p = copyDm(DM, join(A, 'dm'), DM_FROM);
+    const before = readFileSync(p, 'utf8');
+    const r = await call('add_reason_for_update', {
+      path: `dm/${DM}`,
+      reason,
+      write: true,
+      allowInvalid: true,
+    });
+    expect(r.data.error).toBeUndefined();
+    expect(r.data.writeSkipped.reason).toBe('read-only-location');
+    expect(typeof r.data.xml).toBe('string');
+    expect(r.data.written).toEqual([]);
+    expect(readFileSync(p, 'utf8')).toBe(before);
+  });
+
+  it('CSDB の中の path は、その場で書き戻す', async () => {
+    configure();
+    const p = copyDm(DM, C, DM_FROM);
+    const before = readFileSync(p, 'utf8');
+    const r = await call('add_reason_for_update', {
+      path: p,
+      reason,
+      write: true,
+      allowInvalid: true,
+    });
+    expect(r.data.error).toBeUndefined();
+    expect(r.data.written).toEqual([p]);
+    expect(readFileSync(p, 'utf8')).not.toBe(before);
+  });
+
+  it('廃止した csdbDirs は argument-removed で断り、フォルダーを作らない', async () => {
+    configure();
     const dest = join(OUT, 'new', 'csdb');
     const manual = join(A, 'm-csdb.json');
     copyFileSync(MANUAL, manual);
     const r = await call('convert_manual', {
+      ...base(),
       manualPath: manual,
-      allocation: allocation(),
-      securityClassification: '01',
-      responsiblePartnerCompany: 'K0001',
       assetBaseDir: A,
       csdbDirs: [dest],
       write: true,
     });
-    expectRefused(r, 'csdbDirs/0', dest);
+    expectRefused(r, 'argument-removed', 'csdbDirs');
     expect(existsSync(join(OUT, 'new'))).toBe(false);
   });
 
   it('素材の原本が外なら、何も複写しない', async () => {
-    restrict();
-    const dest = join(A, 'csdb');
+    configure();
+    const before = readdirSync(C);
     const r = await call('convert_manual', {
+      ...base(),
       manualPath: manualWithOutsideAsset(),
-      allocation: allocation(),
-      securityClassification: '01',
-      responsiblePartnerCompany: 'K0001',
-      csdbDirs: [dest],
       write: true,
       allowInvalid: true,
     });
-    expect(r.data.error.code).toBe('outside-allowed-dirs');
+    expect(r.data.error.code).toBe('outside-locations');
     expect(r.data.error.path).toMatch(/^\/manual\/assets\/.+\/source\/path$/);
     expect(r.text).not.toContain(SECRET);
-    expect(existsSync(dest)).toBe(false);
+    expect(readdirSync(C)).toEqual(before);
   });
 
-  it('外の manualPath・assetBaseDir を断る', async () => {
-    restrict();
-    const base = {
-      allocation: allocation(),
-      securityClassification: '01',
-      responsiblePartnerCompany: 'K0001',
-    };
+  it('外の manualPath・assetBaseDir を断る。manualPath の相対パスは置き場所を基準に解く', async () => {
+    configure();
     expectRefused(
-      await call('convert_manual', { ...base, manualPath: MANUAL }),
+      await call('convert_manual', { ...base(), manualPath: MANUAL }),
+      'outside-locations',
       'manualPath',
       MANUAL,
     );
-    const manual = join(A, 'm.json');
-    copyFileSync(MANUAL, manual);
+    copyFileSync(MANUAL, join(A, 'm.json'));
     expectRefused(
-      await call('convert_manual', { ...base, manualPath: manual, assetBaseDir: OUT }),
+      await call('convert_manual', { ...base(), manualPath: 'm.json', assetBaseDir: OUT }),
+      'outside-locations',
       'assetBaseDir',
       OUT,
     );
   });
+
+  it('instructions は、未設定なら IMPORTANT — NOT CONFIGURED で始まる', async () => {
+    expect(client.getInstructions()).toMatch(/^IMPORTANT — NOT CONFIGURED/);
+  });
 });
 
-describe('ファイルの中身を誤りの文に入れない（設定によらない）', () => {
+describe('ファイルの中身を誤りの文に入れない', () => {
   it('JSON でない manualPath の誤りの文に、ファイルの先頭が入らない', async () => {
-    const r = await call('convert_manual', {
-      manualPath: join(OUT, 'secret.txt'),
-      allocation: allocation(),
-      securityClassification: '01',
-      responsiblePartnerCompany: 'K0001',
-    });
+    process.env.S1000D_INPUT_DIRS = OUT;
+    const r = await call('convert_manual', { ...base(), manualPath: join(OUT, 'secret.txt') });
     expect(r.text).toMatch(/is not valid JSON/);
     expect(r.text).not.toContain('PROBE');
   });
 
   it('XML でない path の誤りの文に、中身が入らない', async () => {
+    process.env.S1000D_INPUT_DIRS = OUT;
     const r = await call('extract_segments', { path: join(OUT, 'secret.txt') });
     expect(r.text).not.toContain(SECRET);
   });

@@ -6,8 +6,8 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import {
-  assertPathAllowed,
-  resolveAllowedDirs,
+  isInCsdb,
+  resolveReadPath,
   CommentInputError,
   CsdbIndex,
   DraftInputError,
@@ -64,6 +64,7 @@ import {
   csdbIndex,
   csdbSearchDirs,
   loadXml,
+  loadXmlWithPath,
   specDirs,
   writableSource,
   type ContextOptions,
@@ -160,6 +161,23 @@ const NOT_WRITTEN_NOTE = 'Nothing was written (write is false). The XML is only 
 const NOT_WRITTEN_NO_XML_NOTE =
   'Nothing was written (write is false). The XML is not returned either (includeXml is false); call again with includeXml: true to get it, or with write: true to write it.';
 
+/**
+ * path へ書き戻してよいか。書けるのは CSDB の中だけで、入力の置き場所（S1000D_INPUT_DIRS）は読むだけ。
+ * 書き戻せないときは書かない理由を返し、応答には XML を入れる（includeXml によらない）
+ */
+function readOnlySkip(path: string): WriteOutcome['skipped'] | undefined {
+  if (isInCsdb(path)) return undefined;
+  return {
+    reason: 'read-only-location',
+    detail:
+      '"path" is in an input folder (S1000D_INPUT_DIRS), which is read-only: the file was not changed and the XML is returned instead. To put the result in the CSDB, call again with this "xml" and no "path"; it is written to the first CSDB folder under its DMC file name.',
+  };
+}
+
+/** 書き戻せなかったので XML を返すとき true */
+const returnXml = (includeXml: boolean, outcome: WriteOutcome | undefined) =>
+  includeXml || outcome?.skipped?.reason === 'read-only-location';
+
 function writeNotes(write: boolean, outcome: WriteOutcome | undefined): string[] {
   if (!write) return [NOT_WRITTEN_NOTE];
   if (outcome?.written) return [`Written: ${outcome.written}`];
@@ -173,7 +191,7 @@ function brexNotes(verification: VerificationStatus): string[] {
   const b = verification.brex;
   if (b.layers > 0 || b.unresolved.length > 0) return [];
   return [
-    'BREX was not checked: the data module has no brexDmRef (the default BREX was not found or none was given) and no BREX layer was evaluated, so verification.brex.state is "not-run", not "passed". Give allocation.brexDmRef, or point S1000D_SPEC_DIR / csdbDirs at the BREX, and build again.',
+    'BREX was not checked: the data module has no brexDmRef (the default BREX was not found or none was given) and no BREX layer was evaluated, so verification.brex.state is "not-run", not "passed". Give allocation.brexDmRef, or have the user point S1000D_SPEC_DIR / S1000D_CSDB_DIR at the BREX, and build again.',
   ];
 }
 
@@ -245,7 +263,7 @@ async function buildDataModuleTool(args: Args) {
       '/applic',
       'applic is required (the XSD requires applic in dmStatus / pmStatus). Give at least {"displayText": "..."} stating which products this applies to; the server does not decide applicability.',
     );
-  const ctx: ContextOptions = { extraDirs: strArray(args.csdbDirs) };
+  const ctx: ContextOptions = {};
   const index = csdbIndex(ctx);
 
   const resolvedIssue = buildIssue(args);
@@ -337,10 +355,11 @@ function loadManual(args: Args): { manual: unknown; baseDir?: string } {
   if (args.manual && typeof args.manual === 'object') return { manual: args.manual };
   const p = str(args.manualPath);
   if (!p) throw new Error('Either "manual" or "manualPath" is required');
-  assertPathAllowed(p, 'manualPath');
-  if (!existsSync(p)) throw new Error(`File not found: ${p}`);
+  // 入力の置き場所（S1000D_INPUT_DIRS）か CSDB の中に限る。相対パスはその中で解く
+  const path = resolveReadPath(p, 'manualPath');
+  if (!existsSync(path)) throw new Error(`File not found: ${p}`);
   try {
-    return { manual: JSON.parse(readFileSync(p, 'utf8')), baseDir: dirname(resolve(p)) };
+    return { manual: JSON.parse(readFileSync(path, 'utf8')), baseDir: dirname(path) };
   } catch (e) {
     // JSON.parse の誤りの文は入力の先頭を引用する（`"…"... is not valid JSON`）。JSON でないファイルを渡されたときに
     // 中身が応答に出ないよう、引用を取り除く
@@ -367,7 +386,7 @@ async function convertManualTool(args: Args) {
     };
   }
   const manual = rawManual as Manual;
-  const ctx: ContextOptions = { extraDirs: strArray(args.csdbDirs) };
+  const ctx: ContextOptions = {};
   const index = csdbIndex(ctx);
   const allocation = args.allocation as Allocation;
 
@@ -438,18 +457,16 @@ async function convertManualTool(args: Args) {
 
   // 2. 素材（原本の場所と ICN）
   const ledger = alloc.ledger ?? {};
-  const base = str(args.assetBaseDir) ?? baseDir;
-  // 素材の原本は CSDB へ複写される。許可したフォルダー（S1000D_ALLOWED_DIRS）を決めたときは、assetBaseDir と各原本の
-  // パスをその中に限る（外の原本は、有無を確かめずに断る）
-  const allowed = resolveAllowedDirs();
-  if (str(args.assetBaseDir)) assertPathAllowed(str(args.assetBaseDir)!, 'assetBaseDir', allowed);
+  // 素材の原本は CSDB へ複写される。assetBaseDir と各原本のパスは、入力の置き場所（S1000D_INPUT_DIRS）か
+  // CSDB の中に限る（外の原本は、有無を確かめずに断る）。assetBaseDir の相対パスは、その中で解く
+  const assetBaseDir = str(args.assetBaseDir);
+  const base = assetBaseDir ? resolveReadPath(assetBaseDir, 'assetBaseDir') : baseDir;
   const assetRows = conv.assets.map((a) => {
     const icn = ledger[a.assetId];
     const p = a.sourcePath;
     const resolved =
       p === undefined ? undefined : isAbsolute(p) ? p : base ? resolve(base, p) : undefined;
-    if (resolved !== undefined)
-      assertPathAllowed(resolved, `manual/assets/${a.assetId}/source/path`, allowed);
+    if (resolved !== undefined) resolveReadPath(resolved, `manual/assets/${a.assetId}/source/path`);
     const exists = resolved !== undefined && existsSync(resolved) && statSync(resolved).isFile();
     return {
       assetId: a.assetId,
@@ -652,9 +669,11 @@ interface Selection {
 }
 
 async function applyFixesTool(args: Args) {
-  const path = str(args.path);
-  const xml = loadXml({ path, xml: str(args.xml) }, LIMITS.maxInlineXmlBytes);
-  const ctx: ContextOptions = { extraDirs: strArray(args.csdbDirs) };
+  const { xml, path } = loadXmlWithPath(
+    { path: str(args.path), xml: str(args.xml) },
+    LIMITS.maxInlineXmlBytes,
+  );
+  const ctx: ContextOptions = {};
   const pc = makePipelineContext(ctx, { product: productArg(args.product) });
   const selections = (args.selections as Selection[]) ?? [];
   if (selections.length === 0) throw new Error('"selections" must have at least one item');
@@ -717,6 +736,8 @@ async function applyFixesTool(args: Args) {
       };
     } else if (issueMismatchSkip(after.result.status)) {
       outcome = { skipped: issueMismatchSkip(after.result.status) };
+    } else if (path && readOnlySkip(path)) {
+      outcome = { skipped: readOnlySkip(path) };
     } else if (path) {
       if (after.result.status.schema.state === 'invalid' && args.allowInvalid !== true) {
         outcome = {
@@ -854,9 +875,11 @@ function referencesFromOtherObjects(
 }
 
 async function editDataModuleTool(args: Args) {
-  const path = str(args.path);
-  const xml = loadXml({ path, xml: str(args.xml) }, LIMITS.maxInlineXmlBytes);
-  const ctx: ContextOptions = { extraDirs: strArray(args.csdbDirs) };
+  const { xml, path } = loadXmlWithPath(
+    { path: str(args.path), xml: str(args.xml) },
+    LIMITS.maxInlineXmlBytes,
+  );
+  const ctx: ContextOptions = {};
   const pc = makePipelineContext(ctx, { product: productArg(args.product) });
   const edits = (args.edits as ContentEdit[]) ?? [];
   if (edits.length === 0) throw new Error('"edits" must have at least one item');
@@ -930,6 +953,8 @@ async function editDataModuleTool(args: Args) {
       };
     } else if (issueMismatchSkip(after.result.status)) {
       outcome = { skipped: issueMismatchSkip(after.result.status) };
+    } else if (path && readOnlySkip(path)) {
+      outcome = { skipped: readOnlySkip(path) };
     } else if (path) {
       if (after.result.status.schema.state === 'invalid' && args.allowInvalid !== true) {
         outcome = {
@@ -978,7 +1003,7 @@ async function editDataModuleTool(args: Args) {
   const summary = summarizeFixes(listable, maxFixes);
   return {
     applied: true,
-    ...(includeXml ? { xml: edited.xml } : {}),
+    ...(returnXml(includeXml, outcome) ? { xml: edited.xml } : {}),
     changes: edited.changes,
     ...(edited.reasonForUpdate ? { reasonForUpdate: edited.reasonForUpdate } : {}),
     ...(edited.knownViolations ? { knownViolations: edited.knownViolations } : {}),
@@ -1046,9 +1071,11 @@ function reasonArg(v: unknown): ReasonForUpdateInput | undefined {
 }
 
 async function startRevisionTool(args: Args) {
-  const path = str(args.path);
-  const xml = loadXml({ path, xml: str(args.xml) }, LIMITS.maxInlineXmlBytes);
-  const ctx: ContextOptions = { extraDirs: strArray(args.csdbDirs) };
+  const { xml, path } = loadXmlWithPath(
+    { path: str(args.path), xml: str(args.xml) },
+    LIMITS.maxInlineXmlBytes,
+  );
+  const ctx: ContextOptions = {};
   const pc = makePipelineContext(ctx, { product: productArg(args.product) });
   const write = args.write === true;
   const includeXml = typeof args.includeXml === 'boolean' ? args.includeXml : !write;
@@ -1210,9 +1237,11 @@ async function startRevisionTool(args: Args) {
 }
 
 async function addReasonForUpdateTool(args: Args) {
-  const path = str(args.path);
-  const xml = loadXml({ path, xml: str(args.xml) }, LIMITS.maxInlineXmlBytes);
-  const ctx: ContextOptions = { extraDirs: strArray(args.csdbDirs) };
+  const { xml, path } = loadXmlWithPath(
+    { path: str(args.path), xml: str(args.xml) },
+    LIMITS.maxInlineXmlBytes,
+  );
+  const ctx: ContextOptions = {};
   const pc = makePipelineContext(ctx, { product: productArg(args.product) });
   const write = args.write === true;
   const includeXml = typeof args.includeXml === 'boolean' ? args.includeXml : !write;
@@ -1260,6 +1289,8 @@ async function addReasonForUpdateTool(args: Args) {
       };
     } else if (issueMismatchSkip(after.result.status)) {
       outcome = { skipped: issueMismatchSkip(after.result.status) };
+    } else if (path && readOnlySkip(path)) {
+      outcome = { skipped: readOnlySkip(path) };
     } else if (path) {
       if (after.result.status.schema.state === 'invalid' && args.allowInvalid !== true) {
         outcome = {
@@ -1307,7 +1338,7 @@ async function addReasonForUpdateTool(args: Args) {
   const summary = summarizeFixes(after, maxFixes);
   return {
     added: true,
-    ...(includeXml ? { xml: result.xml } : {}),
+    ...(returnXml(includeXml, outcome) ? { xml: result.xml } : {}),
     reasonForUpdate: result.reasonForUpdate,
     ...(result.knownViolations ? { knownViolations: result.knownViolations } : {}),
     refusals: [],
@@ -1337,7 +1368,7 @@ async function addReasonForUpdateTool(args: Args) {
 // create_comment
 
 async function createCommentTool(args: Args) {
-  const ctx: ContextOptions = { extraDirs: strArray(args.csdbDirs) };
+  const ctx: ContextOptions = {};
   const index = csdbIndex(ctx);
   const input: CommentInput = {
     refs: args.refs ?? [],
@@ -1400,8 +1431,7 @@ async function createCommentTool(args: Args) {
 // extract_segments / apply_segments
 
 async function extractSegmentsTool(args: Args) {
-  const path = str(args.path);
-  const xml = loadXml({ path, xml: str(args.xml) }, LIMITS.maxInlineXmlBytes);
+  const xml = loadXml({ path: str(args.path), xml: str(args.xml) }, LIMITS.maxInlineXmlBytes);
   const r = extractSegments(xml, {
     include: strArray(args.include) as SegmentCategory[] | undefined,
     maxSegments: typeof args.maxSegments === 'number' ? args.maxSegments : undefined,
@@ -1429,9 +1459,8 @@ async function extractSegmentsTool(args: Args) {
 }
 
 async function applySegmentsTool(args: Args) {
-  const path = str(args.path);
-  const xml = loadXml({ path, xml: str(args.xml) }, LIMITS.maxInlineXmlBytes);
-  const ctx: ContextOptions = { extraDirs: strArray(args.csdbDirs) };
+  const xml = loadXml({ path: str(args.path), xml: str(args.xml) }, LIMITS.maxInlineXmlBytes);
+  const ctx: ContextOptions = {};
   const r = applySegments(xml, args.segments, {
     language: args.language as Language,
     issueInfo: args.issueInfo,
@@ -1479,9 +1508,11 @@ async function applySegmentsTool(args: Args) {
 // release_issue
 
 async function releaseIssueTool(args: Args) {
-  const path = str(args.path);
-  const xml = loadXml({ path, xml: str(args.xml) }, LIMITS.maxInlineXmlBytes);
-  const ctx: ContextOptions = { extraDirs: strArray(args.csdbDirs) };
+  const { xml, path } = loadXmlWithPath(
+    { path: str(args.path), xml: str(args.xml) },
+    LIMITS.maxInlineXmlBytes,
+  );
+  const ctx: ContextOptions = {};
   const pc = makePipelineContext(ctx, { product: productArg(args.product) });
   const write = args.write === true;
   const includeXml = typeof args.includeXml === 'boolean' ? args.includeXml : !write;

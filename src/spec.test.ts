@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/client';
@@ -49,8 +49,23 @@ let client: Client;
 const bikeDir = findBikeDir(specDir);
 const tmpDirs: string[] = [];
 
+/**
+ * ツールを呼ぶ。引数の csdbDirs は廃止したので、テストの中で渡した csdbDirs は、その呼び出しの間だけ
+ * S1000D_CSDB_DIR に置き換える（CSDB は起動時の設定だけで決まる。設定は呼び出しごとに読み直される）
+ */
 async function call(name: string, args: Record<string, unknown>) {
-  const res = await client.callTool({ name, arguments: args });
+  const { csdbDirs, ...rest } = args;
+  const saved = process.env.S1000D_CSDB_DIR;
+  if (Array.isArray(csdbDirs)) process.env.S1000D_CSDB_DIR = (csdbDirs as string[]).join(delimiter);
+  let res;
+  try {
+    res = await client.callTool({ name, arguments: rest });
+  } finally {
+    if (Array.isArray(csdbDirs)) {
+      if (saved === undefined) delete process.env.S1000D_CSDB_DIR;
+      else process.env.S1000D_CSDB_DIR = saved;
+    }
+  }
   const text =
     (res.content as { type: string; text: string }[]).find((c) => c.type === 'text')?.text ?? '{}';
   return { isError: res.isError === true, data: JSON.parse(text) as any }; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -61,6 +76,8 @@ describe.skipIf(!enabled || !existsSync(specDir))('S1000D 配布物（利用者�
     process.env.S1000D_SPEC_DIR = specDir;
     delete process.env.S1000D_CSDB_DIR;
     process.env.S1000D_CONFIG = join(tmpdir(), 's1000d-no-such-config.json');
+    // テストデータと一時フォルダーのファイルを、引数の path で読めるようにする（入力の置き場所）
+    process.env.S1000D_INPUT_DIRS = [specDir, tmpdir(), dirname(manualPath)].join(delimiter);
     clearCaches();
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await buildServer().connect(serverTransport);

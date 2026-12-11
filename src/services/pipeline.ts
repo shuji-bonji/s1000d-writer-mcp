@@ -329,7 +329,9 @@ export type WriteSkipReason =
   /** edit_data_module: 編集の前には無かった XSD のエラーが出た */
   | 'new-schema-errors'
   /** edit_data_module: 取り除いた id を、CSDB のほかのオブジェクトの dmRef が指している */
-  | 'referenced-from-other-objects';
+  | 'referenced-from-other-objects'
+  /** path が入力の置き場所（S1000D_INPUT_DIRS）の中で、書き戻せない（書けるのは CSDB の中だけ） */
+  | 'read-only-location';
 
 export interface WriteOutcome {
   written?: string;
@@ -371,7 +373,7 @@ export function tryWriteText(
       skipped: {
         reason: 'no-csdb-dir',
         detail:
-          'No folder to write to: pass "csdbDirs" or set S1000D_CSDB_DIR (the first folder is the target).',
+          'No folder to write to: tell the user to set S1000D_CSDB_DIR or "csdbDirs" in the config file (the first folder is the target).',
       },
     };
   }

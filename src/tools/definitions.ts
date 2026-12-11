@@ -34,10 +34,15 @@ const ref = (name: string, description?: string) => {
 const csdbDirsParam = {
   type: 'array',
   items: { type: 'string' },
+  deprecated: true,
   description:
-    'CSDB folders used to resolve references, find BREX and number new objects (default: S1000D_CSDB_DIR / the config file). The FIRST folder is also where write: true writes (it may not exist yet). When given, these folders replace S1000D_CSDB_DIR and the csdbDirs of the config file (they are not added to them); other folders that do not exist are skipped and reported in _notes.',
+    'REMOVED in 0.21.0 — do not pass. The CSDB is set by the user at startup (S1000D_CSDB_DIR or "csdbDirs" in the config file; the first folder is where write: true writes); passing this argument returns the error "argument-removed".',
 } as const;
-const pathParam = { type: 'string', description: 'File path of the document.' } as const;
+const pathParam = {
+  type: 'string',
+  description:
+    'File path of the document: absolute, or relative to an input folder (S1000D_INPUT_DIRS) or the CSDB. It must be inside one of them. A file in an input folder is read but never written back (write: true returns the XML with writeSkipped.reason "read-only-location").',
+} as const;
 const xmlParam = {
   type: 'string',
   description:
@@ -56,7 +61,7 @@ const productParam = {
 const writeParam = {
   type: 'boolean',
   description:
-    'Write the result into the CSDB (the first folder of csdbDirs / S1000D_CSDB_DIR). Default false: the XML is only returned. Nothing is written when the XML is not valid against the XSD unless allowInvalid is true. Nothing is written either when only the schemas of another S1000D issue are present, so that the XML could not be validated (writeSkipped.reason "schema-issue-mismatch"; allowInvalid does not change this).',
+    'Write the result into the CSDB (the first folder of S1000D_CSDB_DIR / "csdbDirs" in the config file). Default false: the XML is only returned. Nothing is written when the XML is not valid against the XSD unless allowInvalid is true. Nothing is written either when only the schemas of another S1000D issue are present, so that the XML could not be validated (writeSkipped.reason "schema-issue-mismatch"; allowInvalid does not change this).',
   default: false,
 } as const;
 const reasonParam = {
@@ -185,6 +190,12 @@ export const tools: ToolDefinition[] = [
     name: 'build_data_module',
     description:
       'Build ONE S1000D data module (descript / proced / process / fault) or publication module (pm) from a structured draft and number it from the allocation rules. You give titles, paragraphs, steps, tables, figures and references as a tree; the server writes the XML (you never write XML, DMCs, ICNs or the BREX reference). The XML is verified (XSD, BREX along the brexDmRef chain, references; applicability too when a product is given); fixes the server is certain about (confidence "exact") are applied automatically and verified again, up to maxFixRounds times. Returns xml, fileName, dmCode (pmCode for a pm), verification, appliedFixes[] (what was changed automatically), fixes[] (what remains: candidates to choose from), the updated ledger and the next ICN number. Writes into the CSDB only when write is true. A malformed draft comes back as error.code "input-error" with the path of the problem; a draft without applic is one (path "/applic"): the server does not decide applicability, so give at least applic.displayText. Content controlled by an authority (Issue 7): list the authorities in draft.controlAuthorities and point to them with controlAuthorityRefs on the nodes; controlAuthorityType (cat01–cat99) is project-defined, so ask the user and never choose it yourself.',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -216,6 +227,12 @@ export const tools: ToolDefinition[] = [
     name: 'convert_manual',
     description:
       'Convert an experiential operation manual (@shuji-bonji/experiential-manual-model JSON) into S1000D: one publication module, one data module per topic (description → descript, procedure → proced, troubleshooting → fault, screenFlow → process plus one proced per screen), a glossary data module, applicability from the scopes, and ICNs for the assets. Every data module goes through the same flow as build_data_module (build, verify, automatic exact fixes, verify again); references between the data modules are resolved against the CSDB plus the data modules built in this call. A topic whose prerequisites list an item without an identifier (natoStockNumber or manufacturerCode) or without quantity is not built (its dataModules[] row carries error.code "input-error" and the path of the item; leaving the item out would write noSupplies, which reads as "nothing is required"); the other data modules are still built. Returns dataModules[], publicationModule, assets[] (assetId → ICN and the original file; with write: true the originals are copied under the ICN file name), the ledger, a summary of verification states and notRepresented (what the draft format cannot express). Nothing is written unless write is true.',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -227,7 +244,7 @@ export const tools: ToolDefinition[] = [
         manualPath: {
           type: 'string',
           description:
-            'Path of a manual JSON file. Relative asset paths are resolved from its folder.',
+            'Path of a manual JSON file: absolute, or relative to an input folder (S1000D_INPUT_DIRS) or the CSDB; it must be inside one of them. Relative asset paths are resolved from its folder.',
         },
         allocation: ref(
           'Allocation',
@@ -264,7 +281,7 @@ export const tools: ToolDefinition[] = [
         assetBaseDir: {
           type: 'string',
           description:
-            'Folder the relative Asset.source.path values are resolved from (default: the folder of manualPath).',
+            'Folder the relative Asset.source.path values are resolved from (default: the folder of manualPath). Absolute, or relative to an input folder or the CSDB. The folder and every original file must be inside an input folder (S1000D_INPUT_DIRS) or the CSDB.',
         },
         csdbDirs: csdbDirsParam,
         write: writeParam,
@@ -290,6 +307,12 @@ export const tools: ToolDefinition[] = [
     name: 'apply_fixes',
     description:
       'Apply fixes to an existing data module. Each selection copies the location and ONE candidate of a fix that s1000d-verify-mcp suggest_fixes (or this server) returned: { location, action, target?, value?, position? }. The server computes the fix candidates again and applies a selection only if it matches one of them; a value outside the candidates (or outside a range / pattern candidate) is not applied and comes back in rejected[] with the reason. "provide" candidates change the product, not the document: pass them as "product". The result is verified again. Returns xml, applied[], rejected[], verification, the fixes that remain. Writes only when write is true (a path is overwritten in place; xml is written under its own file name in the first CSDB folder).',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -342,6 +365,12 @@ export const tools: ToolDefinition[] = [
     name: 'edit_data_module',
     description:
       'Change the structure of an EXISTING procedural or descriptive data module: insert a node, remove a node, move a node. Places are location.path values of the document as it is now (s1000d-reader-mcp read_data_module returns them); with several edits, every place still refers to the document before any edit. A node to insert is a structured draft node (step / para / admonition / listItem), never XML. All edits are applied or none: refusals[] gives the reason per edit (for example id-referenced, not-allowed-here, unsupported-node, released-issue). Only the edited ranges of the original text are rewritten; the rest stays character for character, and a moved element keeps its content unchanged. Elements that can be removed or moved: proceduralStep, para, warning, caution, note, listItem. Without "marking" this tool does NOT change the issue information or add change markup (changeType, changeMark, reasonForUpdate): a released issue (inWork "00") is refused unless allowReleasedIssue is true. With "marking" it adds change markup on an IN-WORK issue (start one with start_revision): an inserted node gets changeType="add"; a removed node is KEPT and gets changeType="delete" (changes[].kept); a move is accepted only within the same parent, which gets changeType="modify"; edits inside an element already marked add or delete get no markup; reasonForUpdate tells which reason the markup refers to. The result is verified again; XSD errors that the edits introduced come back in newSchemaErrors[] and such a result is never written. Returns applied, xml (unless includeXml is false), changes[] (each with mark when change markup was added), reasonForUpdate (with marking), refusals[], newSchemaErrors[], referencedFromOtherObjects[], verification, fixes[] (without candidates for the new XSD errors: change the edits and call again instead). Writes only when write is true (a path is overwritten in place). When the operation was done although its result is known to violate a rule of the S1000D issue of the document (for example a reasonForUpdate on issue 001 in Issue 4.0), the response has knownViolations[] and a note that starts with VIOLATION: tell the user, and do not present the document as free of violations.',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -430,6 +459,12 @@ export const tools: ToolDefinition[] = [
     name: 'start_revision',
     description:
       'Start an in-work issue of a RELEASED data module (issueInfo/@inWork "00") so that it can be changed by the S1000D rules. The result is a NEW document: issueNumber unchanged, inWork "01", issueType as given; the released issue is never changed. The change markup of the previous issue is removed (changeType / changeMark / reasonForUpdateRefIds, changeInline tags with their text kept, every reasonForUpdate) and elements marked changeType="delete" are removed; only those ranges of the original text are rewritten. issueType is REQUIRED and is the user\'s decision: "changed" (changes shown with change markup: then edit with edit_data_module marking), "revised" (reworked, no change markup), "status" (only the identification and status section), "new" only when starting from issue 001-00. Optional "reason" adds one reasonForUpdate to the in-work issue in the same call (with revised or status from issue 002 on, the default BREX requires one). Refused: a document already in work, a deleted issue, an id of a removed element that the rest still refers to. Optional qualityAssurance: "unverified" sets the QA status back to unverified (a changed data module that needs re-verification goes back to unverified, Chap 3.7 Para 2.3; whether it needs it is the user\'s decision); when omitted, qualityAssurance is not changed. Not done here: release (use release_issue when the in-work issue is ready); issueDate is not changed. Returns started, xml (unless includeXml is false), previous, issueInfo, issueType, fileName, qualityAssurance[], removed{}, reasonForUpdate, refusals[], newSchemaErrors[], referencedFromOtherObjects[], verification, fixes[]. With write: true the in-work issue is written under fileName beside "path" (or into the CSDB when xml was given); an existing file of that name is a write-conflict. When the operation was done although its result is known to violate a rule of the S1000D issue of the document (for example a reasonForUpdate on issue 001 in Issue 4.0), the response has knownViolations[] and a note that starts with VIOLATION: tell the user, and do not present the document as free of violations.',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -472,6 +507,12 @@ export const tools: ToolDefinition[] = [
     name: 'add_reason_for_update',
     description:
       'Add ONE reason for update (reasonForUpdate) to the status element of an IN-WORK data module, and nothing else: the content is not touched and no change markup is added. Use it for a change that has no change markup: an editorial change (updateReasonType urt01), or an issue whose issueType is revised or status. For a change that IS shown with change markup, do not use this tool: pass marking.reason to edit_data_module, which adds the reason and the markup together. A reason added here can be referred to by later marked edits through marking.reasonRefId (not a urt01 reason). The text and updateReasonType are the user\'s; nothing is filled in. Refused: a released issue (inWork "00": call start_revision first), an id already in the document. Returns added, xml (unless includeXml is false), reasonForUpdate {id, updateReasonType}, refusals[], newSchemaErrors[], verification, fixes[]. Writes only when write is true (a path is overwritten in place). When the operation was done although its result is known to violate a rule of the S1000D issue of the document (for example a reasonForUpdate on issue 001 in Issue 4.0), the response has knownViolations[] and a note that starts with VIOLATION: tell the user, and do not present the document as free of violations.',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -498,6 +539,12 @@ export const tools: ToolDefinition[] = [
     name: 'release_issue',
     description:
       'Release an IN-WORK data module or publication module (issueInfo/@inWork other than "00"): the result is a NEW document with issueNumber + 1, inWork "00" and the given issueDate (000-NN becomes 001-00, 005-01 becomes 006-00). The in-work issue is never changed. Only those attribute values (and qualityAssurance, when asked) are rewritten in the original text; change markup and reasons for update are kept, because they describe this issue (start_revision removes them when the next revision starts). issueDate (YYYY-MM-DD) and qualityAssurance are REQUIRED and are the user\'s: the meaning of the issue date is a project decision, and a verification is never stated for you ("unverified", {first, second?} with tabtop / onobject / ttandoo, or "keep" to leave what is written). issueType is NOT changed; give it only when the in-work issue is still "new" and becomes 002 or later (then "changed", "revised" or "status"). Refused before anything is changed: a released issue, a deleted or reinstated issue, a document with change markup whose issueType may not carry it under the default BREX of its S1000D issue (Issue 7: changed, status, rinstate-changed, rinstate-status; Issue 4.0 to 4.2: changed, rinstate-changed), an issue 002 or later that is not "changed" and has no reasonForUpdate (BREX-S1-00038; add one with add_reason_for_update), an issue number the XSD cannot hold. Not done: data management lists and references from other objects are not updated (check them afterwards with s1000d-verify check_references and reconcile_dml); deleting or reinstating a data module. Returns released, xml (unless includeXml is false), previous, issueInfo, issueType, issueDate, qualityAssurance[], specIssue, fileName, refusals[], newSchemaErrors[], verification, fixes[]. With write: true the released issue is written under fileName beside "path" (or into the CSDB when xml was given); an existing file of that name is a write-conflict, and a result with any XSD error is never written. When the operation was done although its result is known to violate a rule of the S1000D issue of the document (for example a reasonForUpdate on issue 001 in Issue 4.0), the response has knownViolations[] and a note that starts with VIOLATION: tell the user, and do not present the document as free of violations.',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -550,6 +597,12 @@ export const tools: ToolDefinition[] = [
     name: 'create_comment',
     description:
       'Build a comment data module (comment.xsd): a remark about data modules, publication modules, DMLs or DDNs, with the type (q / i / r), the priority code (cp01–cp99), paragraphs, the originator and the sender. The enumerations are written as given and not interpreted. The sequence number defaults to the next free one in the CSDB. The XML is verified (comment.xsd, BREX). Returns xml, fileName, commentCode, verification, fixes[]. Writes only when write is true.',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -632,6 +685,7 @@ export const tools: ToolDefinition[] = [
     name: 'extract_segments',
     description:
       'Take the sentences that a person reads out of a data module so they can be translated: titles, paragraphs, step texts, warnings / cautions / notes, table cells and figure captions. Each segment has a stable id, its XPath, a context hint and the text, with inline elements (emphasis, references …) replaced by {1}, {2} placeholders that must stay in the translation. Attribute values, DMCs, ICNs, applicability expressions and ids are never offered. Also returns the skeletonHash to pass to apply_segments. The server does not translate and does not score translations.',
+    annotations: { readOnlyHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: {
@@ -658,6 +712,12 @@ export const tools: ToolDefinition[] = [
     name: 'apply_segments',
     description:
       'Put translated sentences back into the data module they were taken from. The output has the same DMC with only the language changed (issueInfo too if given). It stops with error.code "skeleton-mismatch" when the data module changed since extract_segments (skeletonHash). A segment whose id is unknown, duplicated, or whose {n} placeholders do not match is not applied and is listed in unapplied[] (the original sentence stays). The result is verified. Writes only when write is true.',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {
