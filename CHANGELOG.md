@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.22.0 (2026-12-27)
+
+`convert_manual` が、体験型マニュアルの目次のまとまり（`Manual.topicGroups`。`@shuji-bonji/experiential-manual-model` 0.5.0 で増えた任意の項目）を読むようにしました。依存を `^0.5.0` に上げました。
+
+- `topicGroups` があるとき、パブリケーションモジュールは、まとまりごとの `pmEntry`（`pmEntryTitle` はまとまりの題名）の中に、Topic ごとの `pmEntry` を入れます。並びは model の `tableOfContents()` と同じで、どのまとまりにも入っていない Topic は、これまでと同じ階層で先頭に置きます。用語集の `pmEntry` は最後のままです。
+- `topicGroups` が無いマニュアルの出力は、これまでと変わりません。
+- 変換する Topic が 1 つも無いまとまり（空のまとまり、または `topics` で絞った結果）は `pmEntry` にせず、`notRepresented` に `Manual.topicGroups entry with no converted topic …` として件数と場所（`/topicGroups/<id>`）を返します。`pmEntry` には子が 1 つ以上要るためです。
+- 入れ子の `pmEntry` は、Issue 7 の `pm.xsd` と既定の BREX（`S1000D-J-04-10-0301-00A-022A-D`）で確かめました。Issue 7 以外の版では確かめていません。
+
 ## 0.21.0 (2026-12-12)
 
 場所の設定を目的ごとに分けた `@shuji-bonji/s1000d-core` 0.32.0 に合わせました。依存を `^0.32.0` に上げました。**破壊的な変更です。**

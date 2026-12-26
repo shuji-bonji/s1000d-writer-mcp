@@ -466,3 +466,77 @@ describe('manualToDrafts: 画面の手順の文（Hotspot の label・descriptio
     ]);
   });
 });
+
+describe('manualToDrafts: 目次のまとまり（Manual.topicGroups。model 0.5.0）', () => {
+  /** PM の節の木を、[題名, 子の節] の形にする（項目 entry は数えない） */
+  type Outline = [string | undefined, Outline[]];
+  const outline = (nodes: DraftNode[]): Outline[] =>
+    nodes
+      .filter((n) => n.kind === 'section')
+      .map((n) => [n.title, outline(n.children ?? [])] as Outline);
+  const pmOf = (m: Manual, topics?: string[]) => {
+    const r = manualToDrafts(m, { allocation, securityClassification: '01', topics });
+    return { r, pm: r.drafts.find((d) => d.role === 'publication-module')!.draft.body };
+  };
+  const grouped = (): Manual => ({
+    ...manual,
+    glossary: [{ term: 'DCS', definition: 'デジタル制御装置' }],
+    topicGroups: [
+      { id: 'g-trouble', title: '困ったとき', topicRefs: ['t-trouble'] },
+      { id: 'g-work', title: '作業', topicRefs: ['t-refill', 't-start'] },
+    ],
+  });
+
+  it('まとまりが無ければ、Topic ごとの節が Manual.topics の順に最上位に並ぶ（今までと同じ）', () => {
+    const { pm, r } = pmOf(manual);
+    expect(outline(pm)).toEqual([
+      ['始動', []],
+      ['用紙の補充', []],
+      ['画面', []],
+      ['始動しないとき', []],
+    ]);
+    expect(r.notRepresented.map((n) => n.what).join('\n')).not.toContain('topicGroups');
+  });
+
+  it('まとまりは節になり、その中に Topic の節が topicRefs の順で入る。入っていない Topic は最上位の先頭、用語は末尾', () => {
+    const { pm, r } = pmOf(grouped());
+    expect(outline(pm)).toEqual([
+      ['画面', []],
+      ['困ったとき', [['始動しないとき', []]]],
+      [
+        '作業',
+        [
+          ['用紙の補充', []],
+          ['始動', []],
+        ],
+      ],
+      ['用語', []],
+    ]);
+    // Topic の節の中身（その Topic の DM と、画面ごとの DM への項目）は、まとまりに入っても変わらない
+    const flat = pmOf(manual).pm;
+    const find = (nodes: DraftNode[], title: string): DraftNode | undefined =>
+      nodes.flatMap((n) => [n, ...(n.children ?? [])]).find((n) => n.title === title);
+    for (const title of ['始動', '用紙の補充', '画面', '始動しないとき'])
+      expect(find(pm, title), title).toEqual(find(flat, title));
+    expect(r.notRepresented.map((n) => n.what).join('\n')).not.toContain('topicGroups');
+  });
+
+  it('変換する Topic が 1 つも無いまとまりは節にせず、表せなかったものに返す', () => {
+    const m = grouped();
+    m.topicGroups!.push({ id: 'g-empty', title: '空', topicRefs: [] });
+    // topics で t-start と t-refill だけを変換する: 「困ったとき」も、変換する Topic が無くなる（用語集は topics を絞ると作らない）
+    const { pm, r } = pmOf(m, ['t-start', 't-refill']);
+    expect(outline(pm)).toEqual([
+      [
+        '作業',
+        [
+          ['用紙の補充', []],
+          ['始動', []],
+        ],
+      ],
+    ]);
+    const row = r.notRepresented.find((n) => n.what.includes('topicGroups'))!;
+    expect(row.count).toBe(2);
+    expect(row.where).toEqual(['/topicGroups/g-trouble', '/topicGroups/g-empty']);
+  });
+});

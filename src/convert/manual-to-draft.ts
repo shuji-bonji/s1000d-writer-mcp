@@ -11,7 +11,7 @@
  * - troubleshooting → fault（steps を平らにし、question / answers を問いと選択肢に）
  * - screenFlow → process 1 件（画面を dmNode、条件付きの遷移を dmIf に）＋ 画面ごとの proced
  *   process の dmNode は画面ごとの proced を dmRef で呼ぶ。操作できる場所（Hotspot）は proced の手順になる
- * - Manual → pm（Topic の並び）、glossary → descript（用語の定義リスト）、Scope → applic、Asset → ICN の図
+ * - Manual → pm（Topic の並び。目次のまとまり `topicGroups` があれば、まとまりごとの節の中に Topic の節を入れる）、glossary → descript（用語の定義リスト）、Scope → applic、Asset → ICN の図
  *
  * 表せないもの（`notRepresented` に件数と場所を返す。黙って捨てない）:
  * - Hotspot の形と座標、`hotspot/@applicationStructureIdent`（core の `DraftNode` に hotspot が無い）
@@ -53,6 +53,7 @@ import {
   type IssueInfo,
   type Language,
 } from '@shuji-bonji/s1000d-core';
+import { tableOfContents } from '@shuji-bonji/experiential-manual-model';
 import type {
   Admonition,
   Asset,
@@ -1053,7 +1054,7 @@ class Converter {
         kind: 'entry',
         refs: [this.dmRefTo(sourceId, dmOf.get(sourceId)!)],
       });
-      const sections: DraftNode[] = topics.map((t) => ({
+      const topicSection = (t: Topic): DraftNode => ({
         kind: 'section',
         title: t.title,
         children: [
@@ -1062,7 +1063,23 @@ class Converter {
             ? (t.screens ?? []).map((s) => entry(`${t.id}/${s.id}`))
             : []),
         ],
-      }));
+      });
+      // 目次の順（model の tableOfContents）に並べる。まとまり（Manual.topicGroups）は、Topic の節を入れた節にする。
+      // まとまりに入っていない Topic の節は、今までどおり最上位に置く。まとまりが無ければ、Manual.topics の順のまま。
+      const converted = new Set(topics.map((t) => t.id));
+      const sections: DraftNode[] = [];
+      for (const part of tableOfContents(manual)) {
+        const children = part.topics.filter((t) => converted.has(t.id)).map(topicSection);
+        if (!part.group) sections.push(...children);
+        // 節には子が 1 つ以上要る（XSD の pmEntry）。変換した Topic が 1 つも無いまとまりは書かない
+        else if (children.length > 0)
+          sections.push({ kind: 'section', title: part.group.title, children });
+        else
+          this.lose(
+            'Manual.topicGroups entry with no converted topic (a publication module entry needs at least one child)',
+            `/topicGroups/${part.group.id}`,
+          );
+      }
       if (glossary)
         sections.push({
           kind: 'section',

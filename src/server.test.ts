@@ -1682,6 +1682,40 @@ describe('convert_manual', () => {
     expect(bad.data.error).toMatchObject({ code: 'input-error', path: '/topics' });
   });
 
+  it('目次のまとまり（topicGroups）があると、PM のまとまりの pmEntry の中に Topic の pmEntry が入る', async () => {
+    useSpec(SPEC);
+    const m = manualJson();
+    m.topicGroups = [
+      { id: 'grp-use', title: '使い方', topicRefs: ['topic-buy'] },
+      {
+        id: 'grp-maintenance',
+        title: '保守と困ったとき',
+        topicRefs: ['topic-no-ticket', 'topic-open-door'],
+      },
+    ];
+    const r = await call(
+      'convert_manual',
+      withBrex({ manualPath: undefined, manual: m, csdbDirs: [tmp(), LAX] }),
+    );
+    expect(r.data.error).toBeUndefined();
+    expect(r.data.summary).toMatchObject({ publicationModules: 1, failedToBuild: 0 });
+    const pm = r.data.publicationModule;
+    expect(pm.verification.schema.state).toBe('valid');
+    expect(pm.verification.references.state).toBe('resolved');
+    // pmEntry の入れ子を、題名の並びで確かめる。( は pmEntry の始まり、) は終わり
+    const shape = [
+      ...(pm.xml as string).matchAll(/<pmEntryTitle>([^<]*)<\/pmEntryTitle>|<\/pmEntry>/g),
+    ]
+      .map((x) => (x[1] !== undefined ? `(${x[1]}` : ')'))
+      .join('');
+    expect(shape).toBe(
+      '(券売機の概要)' +
+        '(使い方(乗換案内からきっぷを買う))' +
+        '(保守と困ったとき(きっぷが出てこない)(前面扉を開ける（係員）))' +
+        '(用語)',
+    );
+  });
+
   it('マニュアルの誤りと採番の規則の不足は input-error', async () => {
     const m = manualJson();
     m.topics[1].screens[0].hotspots[0].transition.to = 'scr-nowhere';
